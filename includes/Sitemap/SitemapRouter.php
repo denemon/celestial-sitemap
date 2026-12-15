@@ -11,33 +11,40 @@ if (! defined('ABSPATH')) {
 }
 
 /**
- * XML Sitemap system with file-based pre-generation.
+ * XML Sitemap & HTML Sitemap Hub system with two-tier caching.
  *
  * Architecture:
  *  - Registers rewrite rules at `init:1`.
  *  - Serves sitemaps early at `init:99` via URI detection (pre-empts competing plugins).
  *  - Flushes rewrite rules at `wp_loaded` (after all plugins register their rules).
- *  - Two-tier caching: file cache (primary) + transient fallback.
- *  - Background pre-generation via cron (debounced 30s after content changes).
- *  - Auto-invalidates on post save/delete/term changes via version counter.
+ *  - Lightweight `/sitemap.xml` index built from count/existence queries only (no synchronous full build).
+ *  - Strict type allowlisting: only configured, registered, public post types and taxonomies are served.
+ *  - Excludes password-protected posts, `_cel_noindex = 1` entries, external canonicals, and duplicate URLs.
+ *  - Two-tier caching: atomic file cache (temp file + rename) + transient fallback.
+ *  - Auto-invalidates via version counter + stale DB transient purge (coalesced once per request)
+ *    and schedules debounced background pre-generation via cron.
  *  - 2,500 URLs per sitemap file (conservative; spec allows 50,000).
- *  - ETag + 304 Not Modified.
- *  - Standard `/sitemap.xml` alias for better crawler compatibility.
- *  - Focused recent-updates sitemap for faster new URL discovery.
- *  - HTML sitemap hub (noindex, follow) linked from strong hub pages.
- *  - Image sitemap extension.
- *  - Separate cache files per type: index, post-1, page-1, category, etc.
+ *  - ETag + 304 Not Modified (404 XML responses use `no-cache, no-store, must-revalidate`).
+ *  - Endpoints: `/sitemap.xml` (`/cel-sitemap.xml`), `/sitemap-recent.xml`, `/cel-sitemap-{type}.xml`,
+ *    opt-in `/cel-sitemap-news.xml`, `/cel-sitemap-image.xml`, `/cel-sitemap-video.xml`,
+ *    cached `/cel-sitemap-hub/` (`noindex, follow`), and `/cel-sitemap.xsl`.
+ *  - Optional footer discovery links (disabled by default; controlled via option & filter).
  *
  * Cache layout:
- *   wp-content/cache/cel-sitemaps/{blog_id}/v{N}-index.xml
- *   wp-content/cache/cel-sitemaps/{blog_id}/v{N}-post-p1.xml
- *   wp-content/cache/cel-sitemaps/{blog_id}/v{N}-category-p1.xml
+ *   wp-content/cache/cel-sitemaps/{blog_id}/cel_sm_v{N}_idx.xml
+ *   wp-content/cache/cel-sitemaps/{blog_id}/cel_sm_v{N}_post_p1.xml
+ *   wp-content/cache/cel-sitemaps/{blog_id}/cel_sm_v{N}_category_p1.xml
+ *   wp-content/cache/cel-sitemaps/{blog_id}/cel_sm_v{N}_hub.html
  *
  * On single-site, {blog_id} is always 1.
  *
  * Filters:
- *  - `cel_sitemap_post_urls`     — post type URL array
- *  - `cel_sitemap_taxonomy_urls` — taxonomy URL array
+ *  - `cel_sitemap_post_urls`       — post type URL array (receives post type)
+ *  - `cel_sitemap_taxonomy_urls`   — taxonomy URL array (receives taxonomy)
+ *  - `cel_sitemap_news_urls`       — news sitemap URL array
+ *  - `cel_sitemap_video_urls`      — video sitemap URL array
+ *  - `cel_sitemap_image_urls`      — image sitemap URL array
+ *  - `cel_discovery_footer_links`  — enable/disable footer discovery links on hub pages
  */
 final class SitemapRouter
 {
@@ -1333,7 +1340,10 @@ final class SitemapRouter
      * Matches:
      *  - https://www.youtube.com/watch?v=VIDEO_ID
      *  - https://youtu.be/VIDEO_ID
-     *  - https://www.youtube.com/embed/VIDEO_ID
+     *  - https://www.youtube.com/embed/VIDEO_ID (and youtube-nocookie.com)
+     *  - https://www.youtube.com/shorts/VIDEO_ID
+     *  - https://www.youtube.com/live/VIDEO_ID
+     *  - https://www.youtube.com/v/VIDEO_ID
      *
      * @return string[] Unique YouTube video IDs.
      */

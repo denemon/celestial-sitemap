@@ -17,7 +17,7 @@ This repository uses PHPUnit with [`phpunit.xml.dist`](./phpunit.xml.dist).
 phpunit -c phpunit.xml.dist
 ```
 
-`tests/bootstrap.php` falls back to the bundled WordPress stubs when the official WordPress test library is not installed, so the test suite can be executed locally without Composer or a full WordPress test environment.
+`tests/bootstrap.php` falls back to the bundled WordPress stubs when the official WordPress test library is not installed, so the test suite (11 test files, 98 tests, 345 assertions) can be executed locally without Composer or a full WordPress test environment.
 
 ### Run a single test file
 
@@ -43,43 +43,48 @@ WP_TESTS_DIR=/path/to/wordpress-tests-lib phpunit -c phpunit.xml.dist
 
 ```
 celestial-sitemap/
-├── celestial-sitemap.php          # Bootstrap (autoloader, constants, hooks)
-├── uninstall.php                  # Clean removal
+├── celestial-sitemap.php          # Bootstrap (autoloader, constants, lifecycle hooks)
+├── uninstall.php                  # Clean removal (single-site & multisite)
+├── phpunit.xml.dist               # PHPUnit configuration
 ├── includes/
 │   ├── Plugin.php                 # Singleton orchestrator
 │   ├── Core/
-│   │   ├── Activator.php          # DB tables, default options, rewrite rules
-│   │   ├── Deactivator.php        # Transient cleanup, cron removal
-│   │   ├── Options.php            # Typed option accessors
-│   │   └── NotFoundLogger.php     # 404 upsert logger
+│   │   ├── Activator.php          # DB tables, default options, rewrite rules, cron (multisite-aware)
+│   │   ├── Deactivator.php        # Transient cleanup, cron & cache removal (multisite-aware)
+│   │   ├── Migrator.php           # Versioned DB/option upgrade runner
+│   │   ├── Options.php            # Typed option accessors (autoload cache + lazy non-autoload)
+│   │   └── NotFoundLogger.php     # 404 dedup logger with fixed-window rate limit & table cap
 │   ├── Admin/
-│   │   ├── AdminController.php    # Menu, meta boxes, AJAX, asset enqueue
+│   │   ├── AdminController.php    # Menu, settings, meta boxes, AJAX, conditional assets
 │   │   ├── TaxonomyFields.php     # Term meta SEO fields (add/edit screens)
-│   │   └── ConflictDetector.php   # Competing SEO plugin detection + admin notice
+│   │   └── ConflictDetector.php   # Competing SEO plugin detection + dismissible admin notice
 │   ├── SEO/
-│   │   ├── HeadManager.php        # Title, meta description, OGP
-│   │   ├── CanonicalManager.php   # Canonical URL, prev/next, paginated archives
+│   │   ├── HeadManager.php        # Title, meta description, OGP, verification tags, RSS fallback
+│   │   ├── CanonicalManager.php   # Canonical URL, prev/next, paginated/date archives
 │   │   └── RobotsManager.php      # noindex rules, robots.txt, custom robots.txt editor
 │   ├── Schema/
-│   │   └── SchemaManager.php      # Article, WebPage (all CPTs), BreadcrumbList, Organization
+│   │   └── SchemaManager.php      # WebSite, Organization/Person, Article, WebPage (CPTs), BreadcrumbList
 │   ├── Sitemap/
-│   │   └── SitemapRouter.php      # XML sitemaps, XSL, caching, invalidation
+│   │   └── SitemapRouter.php      # XML sitemaps, HTML hub, XSL, two-tier caching, invalidation
 │   ├── Indexing/
 │   │   └── IndexNowPinger.php     # IndexNow ping-on-publish (Bing/Yandex/Naver/Seznam)
 │   └── Redirect/
-│       └── RedirectManager.php    # 301/302/307/308 redirect engine
+│       └── RedirectManager.php    # 301/302/307/308 redirect engine (exact/prefix/regex)
 ├── templates/
 │   ├── admin/
-│   │   ├── dashboard.php          # Settings page
+│   │   ├── dashboard.php          # Settings page (Meta, Noindex, Sitemap, IndexNow, Verification, Schema, OGP, 404 limits)
 │   │   ├── redirects.php          # Redirect management
-│   │   ├── 404-log.php            # 404 log viewer
+│   │   ├── 404-log.php            # 404 log viewer with one-click redirect creation
 │   │   └── robots-txt.php         # robots.txt editor
 │   └── sitemap-xsl.php            # XSLT 1.0 stylesheet
 ├── assets/
 │   ├── css/admin.css
 │   └── js/admin.js
-└── languages/
-    └── celestial-sitemap.pot
+├── languages/
+│   ├── celestial-sitemap.pot      # Translation template
+│   ├── celestial-sitemap-ja.po    # Japanese translations
+│   └── celestial-sitemap-ja.mo    # Compiled Japanese translations
+└── tests/                         # PHPUnit suite + standalone WordPress stubs
 ```
 
 ## Dependency Graph
@@ -88,7 +93,7 @@ celestial-sitemap/
 Plugin (singleton)
  ├── Options ─────────────────┐
  ├── CanonicalManager ←───────┤ (reads Options)
- ├── SchemaManager ←──────────┤
+ ├── SchemaManager ←──────────┤ (reads Options, reuses CanonicalManager)
  ├── HeadManager ←────────────┤ (unified head builder, receives CanonicalManager + SchemaManager)
  ├── RobotsManager ←──────────┤
  ├── SitemapRouter ←──────────┤
@@ -96,58 +101,70 @@ Plugin (singleton)
  ├── RedirectManager          │ (standalone, no Options dep)
  ├── NotFoundLogger           │ (standalone)
  └── [admin only]             │
-     ├── AdminController ←────┘ (reads/writes Options, uses RedirectManager, NotFoundLogger, SitemapRouter)
+     ├── AdminController ←────┘ (reads/writes Options, uses RedirectManager, NotFoundLogger, SitemapRouter, IndexNowPinger)
      ├── TaxonomyFields        (standalone – registers term meta fields for all public taxonomies)
-     └── ConflictDetector      (standalone – detects Yoast, RankMath, AIOSEO, SEOPress)
+     └── ConflictDetector      (standalone – detects Yoast, Rank Math, AIOSEO, SEOPress, XML sitemap plugins)
 ```
 
 No circular dependencies. All modules receive dependencies via constructor injection.
-HeadManager orchestrates CanonicalManager and SchemaManager — they no longer hook into `wp_head` independently.
+HeadManager orchestrates CanonicalManager and SchemaManager — they no longer hook into `wp_head` independently. SchemaManager reuses CanonicalManager so request-level canonical filters execute only once.
 
 ## Hook Registration Summary
 
-| Hook                        | Callback                            | Priority |
-|-----------------------------|-------------------------------------|----------|
-| `plugins_loaded`            | `Plugin::boot()`                    | 10       |
-| `init`                      | `SitemapRouter::addRewriteRules`    | 1        |
-| `init`                      | `SitemapRouter::maybeServeEarly`    | 99       |
-| `wp_loaded`                 | `SitemapRouter::maybeFlushRewriteRules` | 10   |
-| `admin_init`                | `TaxonomyFields::registerTaxonomyHooks` | 10  |
-| `template_redirect`         | `RedirectManager::handleRedirect`   | 1        |
-| `template_redirect`         | `HeadManager::collect`              | 10       |
-| `template_redirect`         | `NotFoundLogger::log404`            | 99       |
-| `wp_head`                   | `HeadManager::outputHead`           | 1        |
-| `pre_get_document_title`    | `HeadManager::filterTitle`          | 99       |
-| `document_title_parts`      | `HeadManager::filterTitleParts`     | 99       |
-| `document_title_separator`  | `HeadManager::filterSeparator`      | 99       |
-| `wp_robots`                 | `HeadManager::filterRobotsDirectives` | 50     |
-| `wp_robots`                 | `RobotsManager::filterRobots`       | 99       |
-| `robots_txt`                | `RobotsManager::filterRobotsTxt`    | 99       |
-| `save_post`                 | `SitemapRouter::invalidateOnSave`   | 10       |
-| `save_post`                 | `AdminController::saveMetaBox`      | 10       |
-| `delete_post`               | `SitemapRouter::invalidateAll`      | 10       |
-| `created_term`              | `SitemapRouter::invalidateAll`      | 10       |
-| `edited_term`               | `SitemapRouter::invalidateAll`      | 10       |
-| `delete_term`               | `SitemapRouter::invalidateAll`      | 10       |
-| `wp_ajax_cel_save_robots_txt` | `AdminController::ajaxSaveRobotsTxt` | 10    |
-| `admin_menu`                | `AdminController::registerMenu`     | 10       |
-| `admin_enqueue_scripts`     | `AdminController::enqueueAssets`    | 10       |
-| `admin_notices`             | `ConflictDetector::maybeShowNotice` | 10       |
-| `query_vars`                | `SitemapRouter::addQueryVars`       | 10       |
-| `cel_pregenerate_sitemaps`  | `SitemapRouter::pregenerateSitemaps`| 10       |
-| `init`                      | `IndexNowPinger::registerRewrite`   | 10       |
-| `query_vars`                | `IndexNowPinger::addQueryVars`      | 10       |
-| `template_redirect`         | `IndexNowPinger::maybeServeKeyFile` | 1        |
-| `transition_post_status`    | `IndexNowPinger::handleTransition`  | 10       |
-| `{$taxonomy}_add_form_fields`  | `TaxonomyFields::renderAddFields`  | 10    |
-| `{$taxonomy}_edit_form_fields` | `TaxonomyFields::renderEditFields` | 10    |
-| `created_{$taxonomy}`       | `TaxonomyFields::saveFields`        | 10       |
-| `edited_{$taxonomy}`        | `TaxonomyFields::saveFields`        | 10       |
-
-Total: 34 hook registrations.
+| Hook                          | Callback                              | Priority |
+|-------------------------------|---------------------------------------|----------|
+| `plugins_loaded`              | `Plugin::boot()`                      | 10       |
+| `init`                        | `load_plugin_textdomain` closure      | 1        |
+| `init`                        | `SitemapRouter::addRewriteRules`      | 1        |
+| `init`                        | `IndexNowPinger::registerRewrite`     | 10       |
+| `init`                        | `SitemapRouter::maybeServeEarly`      | 99       |
+| `wp_loaded`                   | `SitemapRouter::maybeFlushRewriteRules` | 10     |
+| `admin_init`                  | `TaxonomyFields::registerTaxonomyHooks` | 10     |
+| `admin_init`                  | `ConflictDetector::handleDismiss`     | 10       |
+| `template_redirect`           | `RedirectManager::handleRedirect`     | 1        |
+| `template_redirect`           | `IndexNowPinger::maybeServeKeyFile`   | 1        |
+| `template_redirect`           | `HeadManager::collect`                | 10       |
+| `template_redirect`           | `NotFoundLogger::log404`              | 99       |
+| `wp_head`                     | `HeadManager::outputHead`             | 1        |
+| `wp_footer`                   | `SitemapRouter::renderDiscoveryLinks` | 100      |
+| `pre_get_document_title`      | `HeadManager::filterTitle`            | 99       |
+| `document_title_parts`        | `HeadManager::filterTitleParts`       | 99       |
+| `document_title_separator`    | `HeadManager::filterSeparator`        | 99       |
+| `wp_robots`                   | `HeadManager::filterRobotsDirectives` | 50       |
+| `wp_robots`                   | `RobotsManager::filterRobots`         | 99       |
+| `robots_txt`                  | `RobotsManager::filterRobotsTxt`      | 99       |
+| `wp_sitemaps_enabled`         | `__return_false`                      | 10       |
+| `query_vars`                  | `SitemapRouter::addQueryVars`         | 10       |
+| `query_vars`                  | `IndexNowPinger::addQueryVars`        | 10       |
+| `save_post`                   | `SitemapRouter::invalidateOnSave`     | 10       |
+| `save_post`                   | `AdminController::saveMetaBox`        | 10       |
+| `save_post`                   | `IndexNowPinger::handlePostSaved`     | 99       |
+| `transition_post_status`      | `SitemapRouter::invalidateOnTransition` | 10     |
+| `transition_post_status`      | `IndexNowPinger::handleTransition`    | 10       |
+| `shutdown`                    | `IndexNowPinger::flushPendingPings`   | 10       |
+| `delete_post`                 | `SitemapRouter::invalidateOnce`       | 10       |
+| `created_term` / `edited_term` / `delete_term` | `SitemapRouter::invalidateOnce` | 10 |
+| `added_term_meta` / `updated_term_meta` / `deleted_term_meta` | `SitemapRouter::invalidateOnTermMeta` | 10 |
+| `added_post_meta` / `updated_post_meta` / `deleted_post_meta` | `SitemapRouter::invalidateOnTermMeta` | 10 |
+| `cel_pregenerate_sitemaps`    | `SitemapRouter::pregenerateSitemaps`  | 10       |
+| `cel_cleanup_404_log`         | `NotFoundLogger::cleanup`             | 10       |
+| `admin_menu`                  | `AdminController::registerMenu`       | 10       |
+| `admin_enqueue_scripts`       | `AdminController::enqueueAssets`      | 10       |
+| `add_meta_boxes`              | `AdminController::addMetaBoxes`       | 10       |
+| `admin_notices`               | `ConflictDetector::maybeShowNotice`   | 10       |
+| `wp_ajax_cel_save_settings`   | `AdminController::ajaxSaveSettings`   | 10       |
+| `wp_ajax_cel_add_redirect`    | `AdminController::ajaxAddRedirect`    | 10       |
+| `wp_ajax_cel_delete_redirect` | `AdminController::ajaxDeleteRedirect` | 10       |
+| `wp_ajax_cel_delete_404`      | `AdminController::ajaxDelete404`      | 10       |
+| `wp_ajax_cel_clear_404`       | `AdminController::ajaxClear404`       | 10       |
+| `wp_ajax_cel_flush_sitemap`   | `AdminController::ajaxFlushSitemap`   | 10       |
+| `wp_ajax_cel_save_robots_txt` | `AdminController::ajaxSaveRobotsTxt`  | 10       |
+| `{$taxonomy}_add_form_fields` | `TaxonomyFields::renderAddFields`     | 10       |
+| `{$taxonomy}_edit_form_fields`| `TaxonomyFields::renderEditFields`    | 10       |
+| `created_{$taxonomy}` / `edited_{$taxonomy}` | `TaxonomyFields::saveFields` | 10  |
 
 **Unified head builder flow:**
-1. `HeadManager::collect()` at `template_redirect` (priority 10) — resolves description, canonical, OGP, schema in a single pass
+1. `HeadManager::collect()` at `template_redirect` (priority 10) — resolves verification tags, RSS discovery fallback, description, canonical, OGP, schema in a single pass
 2. `HeadManager::outputHead()` at `wp_head` (priority 1) — echoes the pre-built HTML fragment (zero DB queries at render time)
 
 CanonicalManager and SchemaManager provide `getCanonicalHtml()` / `getSchemaHtml()` called internally by HeadManager — they do not hook `wp_head` independently.
@@ -156,24 +173,26 @@ CanonicalManager and SchemaManager provide `getCanonicalHtml()` / `getSchemaHtml
 
 Third-party code can modify plugin output via `apply_filters()`:
 
-| Filter Name                   | Type              | Description                                      |
-|-------------------------------|-------------------|--------------------------------------------------|
-| `cel_head_title`              | `string`          | Resolved document title                          |
-| `cel_head_description`        | `string`          | Resolved meta description                        |
-| `cel_head_ogp`                | `array<string,string>` | Open Graph / Twitter Card tag array         |
-| `cel_canonical_url`           | `string`          | Resolved canonical URL                           |
-| `cel_robots_directives`       | `array<string,bool\|string>` | Robots meta directives array        |
-| `cel_schema_website`          | `array`           | WebSite JSON-LD schema                           |
-| `cel_schema_organization`     | `array`           | Organization/Person JSON-LD schema               |
-| `cel_schema_article`          | `array`           | Article JSON-LD schema (receives `$post`)        |
-| `cel_schema_webpage`          | `array`           | WebPage JSON-LD schema (receives `$post`)        |
-| `cel_schema_breadcrumbs`      | `array`           | BreadcrumbList JSON-LD schema                    |
-| `cel_schema_type`             | `string`          | Schema @type for singular CPTs (receives post type) |
-| `cel_sitemap_post_urls`       | `array`           | Sitemap post type URL array (receives post type) |
-| `cel_sitemap_taxonomy_urls`   | `array`           | Sitemap taxonomy URL array (receives taxonomy)   |
-| `cel_sitemap_news_urls`       | `array`           | News sitemap URL array                           |
-| `cel_sitemap_video_urls`      | `array`           | Video sitemap URL array                          |
-| `cel_sitemap_image_urls`      | `array`           | Image sitemap URL array                          |
+| Filter Name                   | Type                         | Description                                                 |
+|-------------------------------|------------------------------|-------------------------------------------------------------|
+| `cel_head_title`              | `string`                     | Resolved document title                                     |
+| `cel_head_description`        | `string`                     | Resolved meta description                                   |
+| `cel_head_ogp`                | `array<string,string>`       | Open Graph / Twitter Card tag array                         |
+| `cel_canonical_url`           | `string`                     | Resolved canonical URL                                      |
+| `cel_robots_directives`       | `array<string,bool\|string>` | Robots meta directives array                                |
+| `cel_schema_website`          | `array`                      | WebSite JSON-LD schema                                      |
+| `cel_schema_organization`     | `array`                      | Organization/Person JSON-LD schema                          |
+| `cel_schema_article`          | `array`                      | Article JSON-LD schema (receives `$post`)                   |
+| `cel_schema_webpage`          | `array`                      | WebPage JSON-LD schema (receives `$post`)                   |
+| `cel_schema_breadcrumbs`      | `array`                      | BreadcrumbList JSON-LD schema                               |
+| `cel_schema_type`             | `string`                     | Schema `@type` for singular CPTs (receives post type)       |
+| `cel_sitemap_post_urls`       | `array`                      | Sitemap post type URL array (receives post type)            |
+| `cel_sitemap_taxonomy_urls`   | `array`                      | Sitemap taxonomy URL array (receives taxonomy)              |
+| `cel_sitemap_news_urls`       | `array`                      | News sitemap URL array                                      |
+| `cel_sitemap_video_urls`      | `array`                      | Video sitemap URL array                                     |
+| `cel_sitemap_image_urls`      | `array`                      | Image sitemap URL array                                     |
+| `cel_discovery_footer_links`  | `bool`                       | Enable/disable footer HTML & XML sitemap links on hub pages |
+| `cel_indexnow_enabled`        | `bool`                       | Enable/disable IndexNow pings (receives `$post`; defaults to `false` outside production) |
 
 ### Filter Examples
 
@@ -219,15 +238,33 @@ add_filter('cel_canonical_url', function (string $url): string {
 **Term Meta:**
 - `_cel_title`, `_cel_description`, `_cel_canonical`, `_cel_noindex`
 
+**User Meta:**
+- `_cel_dismissed_conflicts` — per-user dismissed state hash for competing SEO plugin notices
+
 **Transients:**
-- `cel_sm_v{N}_*` — versioned sitemap cache (1 hour TTL, invalidated via version counter)
+- `cel_sm_v{N}_*` — versioned sitemap & HTML hub cache (1 hour TTL; stale DB transients purged on invalidation)
 - `cel_redirect_compiled` — compiled redirect map (exact/prefix/regex, 1 hour TTL, ≤10,000 entries)
-- `cel_404_rate_count` — 404 rate limiter counter (60s window)
+- `cel_404_rate_count` / `cel_404_rate_window` — 404 fixed-window rate limiter counter & start timestamp (60s window)
 - `cel_404_row_count` — 404 table row count cache (5 min TTL)
 - `cel_indexnow_ping_{md5(url)}` — IndexNow per-URL debounce flag (60s TTL)
 
 **File Cache:**
-- `wp-content/cache/cel-sitemaps/{blog_id}/` — pre-generated sitemap XML files (multisite-safe, per-site subdirectory)
+- `wp-content/cache/cel-sitemaps/{blog_id}/` — atomically written sitemap XML (`cel_sm_v{N}_*.xml`) and HTML hub (`cel_sm_v{N}_hub.html`) cache files (multisite-safe per-site subdirectory)
+
+## Sitemap Endpoints
+
+| Endpoint                      | Description                                                                 |
+|-------------------------------|-----------------------------------------------------------------------------|
+| `/sitemap.xml` (`/cel-sitemap.xml`) | Lightweight XML sitemap index (count/existence queries only; no synchronous full build) |
+| `/sitemap-recent.xml`         | Recently updated public posts (last 14 days, up to 500 URLs)                |
+| `/cel-sitemap-{type}.xml`     | Per post type or taxonomy sitemap (paginated at 2,500 URLs; supports numeric-suffix slugs) |
+| `/cel-sitemap-news.xml`       | Google News sitemap (opt-in via Settings → Google News Sitemap; last 48 hours, max 1,000 URLs) |
+| `/cel-sitemap-image.xml`      | Featured-image sitemap across configured public post types                  |
+| `/cel-sitemap-video.xml`      | YouTube video sitemap (`/watch`, `/embed/`, `/shorts/`, `/live/`, `/v/`, `youtu.be/`, `youtube-nocookie.com/`) |
+| `/cel-sitemap-hub/`           | Cached `noindex, follow` HTML discovery hub with ETag/304 support           |
+| `/cel-sitemap.xsl`            | XSLT 1.0 stylesheet used across index, post, taxonomy, recent, news, image, and video sitemaps |
+
+Unconfigured or non-public post types and taxonomies return HTTP 404 XML with `Cache-Control: no-cache, no-store, must-revalidate`. Password-protected posts, `_cel_noindex = 1` entries, external canonicals, and duplicate canonical URLs are excluded.
 
 ## Term Meta Admin UI
 
@@ -294,41 +331,61 @@ The full schema array can be further customized via `cel_schema_webpage`.
 
 ## Security Model
 
-1. **Nonce verification** — every AJAX handler calls `check_ajax_referer()`, meta boxes and term fields use `wp_verify_nonce()`
-2. **Capability check** — `current_user_can('manage_options')`, `edit_post`, or `manage_categories`
-3. **Input sanitization** — `sanitize_text_field`, `esc_url_raw`, `absint`, `sanitize_textarea_field`
-4. **URL field validation** — canonical and OG image fields use `esc_url_raw()` (rejects `javascript:` URIs)
-5. **Output escaping** — `esc_html`, `esc_attr`, `esc_url` throughout templates
-6. **SQL injection prevention** — all queries via `$wpdb->prepare()`
-7. **XSS prevention** — no raw `$_GET`/`$_POST` in output; all escaped
-8. **CSRF prevention** — nonce on all forms and AJAX
-9. **Password-protected content** — meta descriptions not auto-generated for password-protected posts
-10. **Options key whitelist** — `Options::set()` only accepts known `cel_*` keys
-11. **404 rate limiting** — prevents attackers from flooding the database with unique 404 URLs
-12. **IndexNow key isolation** — per-site random 32-char key served only from `/cel-indexnow-key.txt` with `X-Robots-Tag: noindex`
+1. **Nonce verification** — every AJAX handler calls `check_ajax_referer()`, meta boxes, term fields, and conflict-notice dismissal use `wp_verify_nonce()`
+2. **Capability check** — `current_user_can('manage_options')`, `edit_post`, or taxonomy-specific `manage_terms` / `edit_terms`
+3. **Input sanitization** — `sanitize_text_field`, `esc_url_raw`, `absint`, `sanitize_textarea_field`, plus schema entity type whitelisting (`Organization` / `Person`)
+4. **URL & redirect validation** — canonical and OG image fields use `esc_url_raw()`; `RedirectManager::add()` validates status codes (`301`/`302`/`307`/`308`), rejects empty or root (`/`) sources, validates regex patterns without corrupting escaped `#` delimiters, and prevents same-site redirect loops while permitting external same-path redirects
+5. **Output escaping** — `esc_html`, `esc_attr`, `esc_url`, `esc_xml` throughout templates and generated XML/HTML
+6. **SQL injection prevention** — all dynamic queries use `$wpdb->prepare()`
+7. **XSS prevention** — no raw `$_GET`/`$_POST` in output; all values escaped (no double-escaping)
+8. **CSRF prevention** — nonce on all forms, dismiss links, and AJAX endpoints
+9. **Password-protected content isolation** — auto-generated meta descriptions, JSON-LD `description` / `wordCount`, all XML/HTML sitemaps, and IndexNow pings exclude password-protected posts
+10. **Strict sitemap type allowlisting** — only configured, registered, `public` post types and taxonomies are served; unconfigured or non-public types return HTTP 404
+11. **Options key whitelist** — `Options::set()` only accepts known `cel_*` keys
+12. **404 rate limiting** — fixed-window per-minute rate limiter and configurable row cap prevent 404 table flooding
+13. **IndexNow safety** — per-site random 32-char key served as pure HTTP 200 `text/plain` at `/cel-indexnow-key.txt` with `X-Robots-Tag: noindex`, non-production environments skipped by default (`cel_indexnow_enabled`), and editor publishes deferred to `save_post:99` so freshly marked `noindex` posts are never pinged
 
 ## Performance Design
 
 1. **Zero frontend JS** — no scripts enqueued on public pages
 2. **Zero frontend CSS** — no stylesheets on public pages
-3. **Admin assets conditional** — loaded only on plugin pages, post editor, and taxonomy screens
-4. **Two-tier sitemap caching** — file cache (zero DB queries) + transient fallback, 1 hour TTL, versioned cache keys
-5. **Sitemap pre-generation** — cron-based background pre-generation (debounced 30s after content changes) ensures frontend requests are instant
-6. **Sitemap batch queries** — `_prime_post_caches()` + `update_post_meta_cache()` eliminates N+1 queries
-7. **ETag + 304** — sitemaps support conditional requests
+3. **Admin assets conditional** — loaded only on plugin pages (matched via exact hook suffixes returned by `add_menu_page()` / `add_submenu_page()`), post editor, and taxonomy screens
+4. **Two-tier sitemap & hub caching** — atomic file cache (temp file + `rename`, zero DB queries) + transient fallback, 1 hour TTL, versioned cache keys
+5. **Sitemap pre-generation** — cron-based background pre-generation (debounced 30s after content changes) warms XML segments and the HTML hub
+6. **Sitemap batch queries** — `_prime_post_caches()` + `update_postmeta_cache()` eliminates N+1 queries
+7. **ETag + 304** — XML sitemaps and the HTML hub support conditional requests
 8. **Unified head builder** — `HeadManager::collect()` resolves all metadata (description, canonical, OGP, schema) in a single pass at `template_redirect`; `outputHead()` at `wp_head` outputs the pre-built HTML with zero DB queries
 9. **Options autoload cache** — autoloaded `cel_*` options are read from `wp_load_alloptions()` with zero extra DB queries; non-autoloaded options lazy-load once per request
 10. **Compiled redirect map** — three match types (exact O(1) hash, prefix longest-first, regex PCRE) cached in a single transient; direct indexed DB fallback for tables >10,000 entries
 11. **Versioned cache invalidation + transient cleanup** — sitemap caches are invalidated by incrementing a version counter, purging stale `cel_sm_v*` DB transients to prevent `wp_options` bloat, and coalescing repeated hook fires within a single request
 12. **Lightweight sitemap index & cached HTML hub** — `/sitemap.xml` uses count/existence queries only (no synchronous full-segment build), file writes are atomic (temp file + rename), and `/cel-sitemap-hub/` is cached with ETag/304 support
-13. **Multisite-safe file cache** — per-site cache directory (`cel-sitemaps/{blog_id}/`) prevents cross-site collisions
-11. **404 dedup** — `ON DUPLICATE KEY UPDATE` avoids row explosion
-12. **404 rate limiting** — transient-based per-minute rate limiter prevents log flooding
-13. **404 table cap** — configurable max row count prevents unbounded growth
-14. **90-day auto-purge** — cron-based cleanup of old 404 entries
-15. **WP core sitemaps disabled** — prevents duplicate sitemap systems
+13. **Multisite-safe lifecycle & cache paths** — per-site cache directory (`cel-sitemaps/{blog_id}/`) prevents cross-site collisions, and activation/deactivation respect `$networkWide` / `$networkDeactivating`
+14. **404 dedup, fixed-window rate limiting & table cap** — avoids row explosion (with safe handling of URLs >191 chars) and unbounded table growth
+15. **90-day auto-purge** — cron-based cleanup of old 404 entries
+16. **WP core sitemaps disabled** — prevents duplicate sitemap systems
 
 ## Changelog
+
+### Unreleased (Post-3.7.1 Hardening & Scaling)
+
+**Critical Bug Fixes & Security:**
+- **Submenu admin asset loading fixed** — `AdminController::registerMenu()` now records the exact hook suffixes returned by `add_menu_page()` / `add_submenu_page()` instead of matching hardcoded `cel-dashboard_page_*` strings, restoring JS/CSS on Redirects, 404 Log, and robots.txt screens across all languages (`includes/Admin/AdminController.php`)
+- **Admin AJAX `res.data` crash fixed** — `assets/js/admin.js` safely guards against missing/non-object `res.data` payloads and adds i18n support, button busy-state locking, and notice timer management; `ajaxDeleteRedirect()` and `ajaxDelete404()` now return explicit message payloads (`assets/js/admin.js`, `includes/Admin/AdminController.php`)
+- **IndexNow key endpoint & `noindex` publish race fixed** — removed `wp_die()` from `IndexNowPinger::serveKeyFile()` so `/cel-indexnow-key.txt` emits pure HTTP 200 `text/plain` without HTML error markup; deferred post-editor pings to `save_post:99` (after `saveMetaBox()`) so newly published `noindex` posts are never pinged; added non-production opt-out and `cel_indexnow_enabled` filter (`includes/Indexing/IndexNowPinger.php`)
+- **Strict sitemap type allowlisting** — `SitemapRouter::isValidSitemapRequest()` and `buildSitemap()` now reject unconfigured or non-public post types and taxonomies with HTTP 404 (`includes/Sitemap/SitemapRouter.php`)
+- **Password-protected content isolation** — excluded password-protected posts from JSON-LD `description` / `wordCount` (`SchemaManager.php`), all XML/HTML sitemaps (`SitemapRouter.php`), and IndexNow pings (`IndexNowPinger.php`)
+
+**SEO, Redirects & Lifecycle Accuracy:**
+- **Redirect engine hardening** — fixed external same-path loop false positives, added `rawurldecode()` normalization for percent-encoded multibyte URLs (including in `ajaxAddRedirect()`), preserved pre-escaped `\#` and named capture groups `(?<id>...)` in regex patterns, and validated status codes plus root `/` rejection (`includes/Redirect/RedirectManager.php`, `includes/Admin/AdminController.php`)
+- **Head, Canonical, Schema & Robots refinements** — removed duplicate spaces around title separators, fixed static posts-page (`page_for_posts`) misdetection in `HeadManager`, stripped HTML/shortcodes from term and author descriptions, suppressed OGP on 404/search pages, added `twitter:image` and large-card support for default OG images, added date-archive and static front-page `page` pagination canonicals, injected `CanonicalManager` into `SchemaManager` to prevent double `cel_canonical_url` filtering, added term-ancestor breadcrumbs, and stripped preview directives when `blog_public = 0` (`HeadManager.php`, `CanonicalManager.php`, `SchemaManager.php`, `RobotsManager.php`, `Plugin.php`)
+- **Multisite lifecycle & template fixes** — `Activator::activate()` and `Deactivator::deactivate()` now honor `$networkWide` / `$networkDeactivating`; moved `load_plugin_textdomain()` to `init` (WP 6.7+); fixed double-escaped verification examples in `dashboard.php` (`celestial-sitemap.php`, `Activator.php`, `Deactivator.php`, `Plugin.php`, `templates/admin/dashboard.php`)
+
+**Performance, Sitemap Features & UX:**
+- **Sitemap scaling & caching** — removed synchronous full-segment generation from `buildIndex()`, purged stale `cel_sm_v*` transients on invalidation, coalesced duplicate hook invalidations per request, added atomic temp-file + `rename` writes, prevented caching 404 XML responses, and cached `/cel-sitemap-hub/` with ETag/304 (`includes/Sitemap/SitemapRouter.php`)
+- **Options autoload cache** — `Options::loadAll()` now reads autoloaded options from `wp_load_alloptions()` with zero extra DB queries, lazy-loads non-autoload options once per request, and uses `$wpdb->prepare()` on fallback (`includes/Core/Options.php`)
+- **Opt-in News sitemap & footer links + sitemap spec fixes** — added `cel_sitemap_news_enabled` and `cel_discovery_footer_links` settings (both default OFF), added XSL declarations to News/Video sitemaps, added `zh-cn`/`zh-tw` News language mapping, added `/live/` and `/v/` YouTube SQL matching, added `SELECT DISTINCT` to image sitemap, deduplicated canonical URLs, and supported numeric-suffix CPT slugs (`SitemapRouter.php`, `Options.php`, `Activator.php`, `AdminController.php`, `templates/admin/dashboard.php`)
+- **Conflict detection & admin UX** — removed Google Site Kit false positive and added per-user dismissible conflict notices (`ConflictDetector.php`); added 404 rate/row limit settings, User Agent column, one-click Redirect creation from 404 log, and `<form>` submission on Redirects (`AdminController.php`, `dashboard.php`, `404-log.php`, `redirects.php`)
+- **Repository hygiene & translations** — added `.gitignore` / `.gitattributes`, removed stray `messages.mo`, generated `languages/celestial-sitemap.pot`, and updated `languages/celestial-sitemap-ja.po` / `.mo` to 100% coverage (197/197 strings)
 
 ### 3.7.1
 

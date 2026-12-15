@@ -17,10 +17,13 @@ if (! defined('ABSPATH')) {
  *
  * Responsibilities:
  *   - Lazily generate and persist a 32-character site key.
- *   - Serve that key at a fixed URL (`/cel-indexnow-key.txt`) so engines can
- *     verify ownership.
+ *   - Serve that key as pure HTTP 200 text/plain at `/cel-indexnow-key.txt`
+ *     so search engines can verify ownership.
  *   - Ping the IndexNow endpoint non-blocking when a post transitions to
- *     `publish`, skipping revisions, autosaves, and posts marked noindex.
+ *     `publish`, deferring editor-form saves until `save_post:99` so freshly
+ *     marked noindex posts are never announced.
+ *   - Skip revisions, autosaves, password-protected posts, noindex posts, and
+ *     non-production environments by default (`cel_indexnow_enabled` filter).
  *   - Debounce duplicate pings for the same URL within a short window.
  */
 final class IndexNowPinger
@@ -133,9 +136,9 @@ final class IndexNowPinger
     /**
      * Hook callback for `transition_post_status`. Fires once per state change.
      *
-     * @param string    $new  New post status.
-     * @param string    $old  Previous post status.
-     * @param \stdClass $post Post object.
+     * @param string $new  New post status.
+     * @param string $old  Previous post status.
+     * @param mixed  $post Post object.
      */
     public function handleTransition(string $new, string $old, mixed $post): void
     {

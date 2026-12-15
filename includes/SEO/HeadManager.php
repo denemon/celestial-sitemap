@@ -16,17 +16,19 @@ if (! defined('ABSPATH')) {
  *
  * Architecture:
  *   1. collect() runs at `template_redirect` (priority 10) — resolves ALL
- *      metadata in one pass: description, OGP, canonical, prev/next, schema.
+ *      metadata in one pass: verification tags, RSS discovery fallback,
+ *      meta description, canonical/prev/next, OGP/Twitter Cards, and schema.
  *   2. outputHead() runs at `wp_head` (priority 1) — echoes the pre-built
  *      HTML fragment. No DB queries, no computation at render time.
  *
- * This eliminates redundant data resolution across multiple hooks and ensures
- * a single, predictable output point for all SEO head tags.
+ * Distinguishes the site front page from a dedicated static posts page
+ * (`page_for_posts`), strips HTML/shortcodes from auto-generated descriptions,
+ * protects password-protected post content, and suppresses OGP on 404/search.
  *
  * Filters (all applied during collect phase):
  *  - `cel_head_title`        — resolved document title (string)
  *  - `cel_head_description`  — resolved meta description (string)
- *  - `cel_head_ogp`          — Open Graph tag array (array<string,string>)
+ *  - `cel_head_ogp`          — Open Graph / Twitter Card tag array (array<string,string>)
  *  - `cel_canonical_url`     — canonical URL (via CanonicalManager)
  *  - `cel_schema_*`          — structured data schemas (via SchemaManager)
  */
@@ -80,21 +82,21 @@ final class HeadManager
         //    only check the home document for ownership proof).
         $html .= $this->buildVerificationTags();
 
-        // 1b. RSS auto-discovery link. Only emitted when the theme (or another
-        //     plugin) has unhooked WordPress core's feed_links() — otherwise we
-        //     would duplicate the tag.
+        // 2. RSS auto-discovery link. Only emitted when the theme (or another
+        //    plugin) has unhooked WordPress core's feed_links() — otherwise we
+        //    would duplicate the tag.
         $html .= $this->buildFeedLink();
 
-        // 2. Meta description
+        // 3. Meta description
         $desc = $this->resolveDescription();
         if ($desc !== '') {
             $html .= '<meta name="description" content="' . esc_attr($desc) . '" />' . "\n";
         }
 
-        // 2. Canonical + prev/next (delegated to CanonicalManager)
+        // 4. Canonical + prev/next (delegated to CanonicalManager)
         $html .= $this->canonical->getCanonicalHtml();
 
-        // 3. OGP + Twitter Card tags
+        // 5. OGP + Twitter Card tags
         $ogp = $this->buildOgp();
         foreach ($ogp as $property => $content) {
             if ($content === '') {
@@ -107,7 +109,7 @@ final class HeadManager
             }
         }
 
-        // 4. Schema JSON-LD (delegated to SchemaManager)
+        // 6. Schema JSON-LD (delegated to SchemaManager)
         $html .= $this->schema->getSchemaHtml();
 
         $this->headHtml = $html;

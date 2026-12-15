@@ -16,10 +16,13 @@ if (! defined('ABSPATH')) {
  *
  * Schemas implemented:
  *  - WebSite (front page, with SearchAction)
- *  - Organization / Person (site-wide)
- *  - Article (singular posts)
- *  - WebPage (singular pages + any public CPT)
- *  - BreadcrumbList (all non-front pages)
+ *  - Organization / Person (front page, and nested as Article.publisher)
+ *  - Article (singular posts; suppresses body description & wordCount when password-protected)
+ *  - WebPage (singular pages + any public CPT; suppresses body description when password-protected)
+ *  - BreadcrumbList (non-front singular posts/hierarchical CPTs/pages and term archives with ancestors)
+ *
+ * Reuses CanonicalManager (when injected) so `cel_canonical_url` filters are
+ * evaluated only once per request.
  *
  * Filters:
  *  - `cel_schema_website`      — WebSite schema array

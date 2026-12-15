@@ -7,6 +7,7 @@
  * @var int           $currentPage
  * @var int           $totalPages
  * @var string        $pageUrl
+ * @var string        $prefillSource
  */
 if (! defined('ABSPATH')) {
     exit;

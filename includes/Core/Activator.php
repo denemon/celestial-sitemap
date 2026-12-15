@@ -8,6 +8,13 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
+/**
+ * Handles plugin activation and schema initialization.
+ *
+ * Supports both single-site and multisite network-wide activation ($networkWide).
+ * Creates custom DB tables via dbDelta, seeds default options with autoload flags,
+ * registers rewrite rules, schedules daily 404 cleanup cron, and flushes rewrites.
+ */
 final class Activator
 {
     public static function activate(bool $networkWide = false): void
@@ -67,8 +74,7 @@ final class Activator
         global $wpdb;
         $charset = $wpdb->get_charset_collate();
 
-        // FIX #8: dbDelta requires exact format WITHOUT "IF NOT EXISTS"
-        // dbDelta uses internal diff to decide CREATE vs ALTER.
+        // dbDelta requires CREATE TABLE without "IF NOT EXISTS" so it can diff and ALTER.
         $sql_redirects = "CREATE TABLE {$wpdb->prefix}cel_redirects (
             id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             source_url  VARCHAR(2048) NOT NULL,
@@ -162,7 +168,7 @@ final class Activator
     }
 
     /**
-     * FIX #10: Schedule cron at activation, not on every page load.
+     * Schedule daily 404 cleanup cron at activation rather than on every request.
      */
     private static function scheduleCron(): void
     {

@@ -1,8 +1,9 @@
 /**
- * Celestial Sitemap – Admin JS
+ * Celestial Sitemap — Admin JS
  *
- * FIX: Previous version had mismatched selectors (#cel-message vs template IDs),
- * read data-id from button instead of parent <tr>, and targeted nonexistent row IDs.
+ * Handles settings, robots.txt, sitemap flush, redirects, and 404 log AJAX actions
+ * with localized messages (celAdmin.i18n), safe payload extraction, notice timer
+ * management, and duplicate-submission locking.
  */
 (function ($) {
     'use strict';

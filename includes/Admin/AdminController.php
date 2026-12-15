@@ -14,7 +14,7 @@ if (! defined('ABSPATH')) {
 }
 
 /**
- * Admin UI: menu pages, settings, meta boxes, AJAX.
+ * Admin UI controller: menu pages, conditional assets, post meta boxes, and AJAX handlers.
  */
 final class AdminController
 {
@@ -134,7 +134,7 @@ final class AdminController
         if (! current_user_can('manage_options')) {
             wp_die(esc_html__('Unauthorized', 'celestial-sitemap'));
         }
-        // サイト鍵は初回の Dashboard 表示時に生成・保存する。
+        // Lazily generate and persist the IndexNow site key on first dashboard view.
         (new \CelestialSitemap\Indexing\IndexNowPinger($this->opts))->ensureKey();
 
         $opts = $this->opts;
@@ -349,7 +349,7 @@ final class AdminController
 
     public function saveMetaBox(int $postId, \WP_Post $post): void
     {
-        // FIX #11: Sanitize and unslash nonce before verification.
+        // Sanitize and unslash nonce before verification.
         $nonce = isset($_POST['cel_meta_nonce'])
             ? sanitize_text_field(wp_unslash($_POST['cel_meta_nonce']))
             : '';
@@ -405,7 +405,7 @@ final class AdminController
             wp_send_json_error(['message' => 'Unauthorized'], 403);
         }
 
-        // FIX #3: Text/URL fields – save when present.
+        // Text/URL fields — save when present.
         $textFields = [
             'cel_title_separator'    => 'sanitize_text_field',
             'cel_homepage_title'     => 'sanitize_text_field',
@@ -438,7 +438,7 @@ final class AdminController
         // Only update toggle/list fields when the full settings form was sent.
         // Partial AJAX calls (e.g. only verification codes) must not reset them.
         if (isset($_POST['cel_settings_form'])) {
-            // FIX #3: Checkbox fields – absent = unchecked = 0.
+            // Checkbox fields — absent means unchecked (0).
             $checkboxFields = [
                 'cel_noindex_archives',
                 'cel_noindex_tags',

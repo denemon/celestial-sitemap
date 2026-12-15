@@ -8,6 +8,16 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
+/**
+ * Handles plugin deactivation cleanup.
+ *
+ * Respects $networkDeactivating on multisite: network-wide deactivation cleans
+ * every site in the network, while single-site deactivation cleans only the
+ * current site without affecting other blogs.
+ *
+ * Removes plugin transients, unschedules cron events, clears per-site sitemap
+ * file cache, and flushes rewrite rules. Preserves user settings and DB tables.
+ */
 final class Deactivator
 {
     public static function deactivate(bool $networkDeactivating = false): void

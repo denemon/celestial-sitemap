@@ -11,11 +11,12 @@ if (! defined('ABSPATH')) {
 /**
  * Centralised, typed access to plugin options.
  *
- * All cel_* options are bulk-loaded in a single DB query on first access
- * and cached for the duration of the request. This eliminates per-option
- * DB hits for non-autoloaded options.
+ * Autoloaded cel_* options are read from WordPress's already-loaded
+ * `wp_load_alloptions()` cache (zero extra DB queries on frontend requests).
+ * Non-autoloaded options are lazy-loaded once per request via `get_option()`.
+ * When `wp_load_alloptions()` is unavailable, falls back to a prepared LIKE scan.
  *
- * Frequently-used options are also set to autoload=true (see Activator).
+ * Frequently-used options are set to autoload=true (see Activator).
  */
 final class Options
 {

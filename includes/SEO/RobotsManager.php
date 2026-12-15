@@ -16,6 +16,9 @@ if (! defined('ABSPATH')) {
  * Per-post noindex: `_cel_noindex` post meta = '1'.
  * Per-term noindex: `_cel_noindex` term meta = '1'.
  * Global noindex:   plugin options for archives, tags, author, date, search.
+ * Site visibility:  strips preview directives (`max-image-preview`, etc.) when
+ *                   `noindex` is set or `blog_public` is '0'.
+ * robots.txt:       appends `/sitemap.xml` or serves custom robots.txt content.
  *
  * Filter: `cel_robots_directives` allows third-party override of the robots array.
  */
@@ -110,8 +113,8 @@ final class RobotsManager
      *
      * When disabled, falls back to WP default + sitemap URL append.
      *
-     * FIX #2: WordPress passes $public as string ('0' or '1'), NOT bool.
-     * Under declare(strict_types=1), typing it as bool causes TypeError.
+     * WordPress passes $public as string ('0' or '1'), not bool. Under
+     * declare(strict_types=1), keep this typed as string to avoid TypeError.
      *
      * @param string $output  Current robots.txt content.
      * @param string $public  '1' if blog is public, '0' otherwise (WP core passes string).

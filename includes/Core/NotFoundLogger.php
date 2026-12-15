@@ -9,17 +9,20 @@ if (! defined('ABSPATH')) {
 }
 
 /**
- * Logs 404 errors to a dedicated DB table with dedup (upsert on URL).
+ * Logs 404 errors to a dedicated DB table with URL deduplication.
  *
- * Lightweight: single INSERT … ON DUPLICATE KEY UPDATE per 404 request.
+ * Deduplication: updates existing rows by full URL (avoiding 191-char unique
+ * prefix collisions on long URLs), plain-inserts long URLs (>191 chars), and
+ * uses INSERT … ON DUPLICATE KEY UPDATE for standard-length URLs.
+ *
  * Automatic cleanup: entries older than 90 days are pruned daily via cron
  * (scheduled in Activator::activate()).
  *
- * Rate limiting: new unique URLs are limited per minute to prevent
- * log flooding attacks. Duplicate URL hits (upserts) are always allowed.
+ * Rate limiting: fixed-window per-minute cap on newly seen URLs to prevent
+ * log flooding attacks. Duplicate URL hits are always recorded.
  *
- * Table cap: when the table exceeds a configurable max row count,
- * new inserts are skipped entirely.
+ * Table cap: when the table reaches the configured max row count, new inserts
+ * are skipped while existing URLs continue updating.
  */
 final class NotFoundLogger
 {
@@ -42,8 +45,7 @@ final class NotFoundLogger
     {
         add_action('template_redirect', [$this, 'log404'], 99);
 
-        // FIX #10: Cron scheduling moved to Activator::scheduleCron().
-        // Here we only bind the callback so the scheduled event can fire.
+        // Cron scheduling lives in Activator::scheduleCron(); bind the handler here.
         add_action('cel_cleanup_404_log', [$this, 'cleanup']);
     }
 

@@ -15,14 +15,16 @@ if (! defined('ABSPATH')) {
  *
  * Strategy:
  *  1. Per-post/term `_cel_canonical` meta overrides everything.
- *  2. Paginated archives → self-referencing canonical (current page URL).
- *  3. Paginated singular → delegated to wp_get_canonical_url().
- *  4. Default: `get_permalink()` / term link / archive link.
+ *  2. Static front page & paginated archives → self-referencing canonical
+ *     (supports both `paged` and static front-page `page` query vars).
+ *  3. Dedicated static posts page (`page_for_posts`) → posts page permalink.
+ *  4. Paginated singular (`<!--nextpage-->`) → delegated to wp_get_canonical_url().
+ *  5. Taxonomies, CPT archives, author archives, and date archives (year/month/day).
  *
  * Filter: `cel_canonical_url` allows third-party override of the resolved URL.
  *
  * Output is handled by HeadManager (unified head builder).
- * This class provides resolve() and getCanonicalHtml() for HeadManager to call.
+ * This class provides resolve() and getCanonicalHtml() for HeadManager and SchemaManager.
  */
 final class CanonicalManager
 {
