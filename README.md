@@ -1,4 +1,4 @@
-# Celestial Sitemap v3.7.1
+# Celestial Sitemap v3.7.2
 
 Enterprise-grade WordPress SEO plugin.
 
@@ -17,7 +17,7 @@ This repository uses PHPUnit with [`phpunit.xml.dist`](./phpunit.xml.dist).
 phpunit -c phpunit.xml.dist
 ```
 
-`tests/bootstrap.php` falls back to the bundled WordPress stubs when the official WordPress test library is not installed, so the test suite (11 test files, 98 tests, 345 assertions) can be executed locally without Composer or a full WordPress test environment.
+`tests/bootstrap.php` falls back to the bundled WordPress stubs when the official WordPress test library is not installed, so the test suite (13 test files, 105 tests, 422 assertions) can be executed locally without Composer or a full WordPress test environment.
 
 ### Run a single test file
 
@@ -122,7 +122,7 @@ HeadManager orchestrates CanonicalManager and SchemaManager — they no longer h
 | `admin_init`                  | `TaxonomyFields::registerTaxonomyHooks` | 10     |
 | `admin_init`                  | `ConflictDetector::handleDismiss`     | 10       |
 | `template_redirect`           | `RedirectManager::handleRedirect`     | 1        |
-| `template_redirect`           | `IndexNowPinger::maybeServeKeyFile`   | 1        |
+| `template_redirect`           | `IndexNowPinger::maybeServeKeyFile`   | 0        |
 | `template_redirect`           | `HeadManager::collect`                | 10       |
 | `template_redirect`           | `NotFoundLogger::log404`              | 99       |
 | `wp_head`                     | `HeadManager::outputHead`             | 1        |
@@ -366,7 +366,7 @@ The full schema array can be further customized via `cel_schema_webpage`.
 
 ## Changelog
 
-### Unreleased (Post-3.7.1 Hardening & Scaling)
+### 3.7.2
 
 **Critical Bug Fixes & Security:**
 - **Submenu admin asset loading fixed** — `AdminController::registerMenu()` now records the exact hook suffixes returned by `add_menu_page()` / `add_submenu_page()` instead of matching hardcoded `cel-dashboard_page_*` strings, restoring JS/CSS on Redirects, 404 Log, and robots.txt screens across all languages (`includes/Admin/AdminController.php`)
@@ -386,6 +386,8 @@ The full schema array can be further customized via `cel_schema_webpage`.
 - **Opt-in News sitemap & footer links + sitemap spec fixes** — added `cel_sitemap_news_enabled` and `cel_discovery_footer_links` settings (both default OFF), added XSL declarations to News/Video sitemaps, added `zh-cn`/`zh-tw` News language mapping, added `/live/` and `/v/` YouTube SQL matching, added `SELECT DISTINCT` to image sitemap, deduplicated canonical URLs, and supported numeric-suffix CPT slugs (`SitemapRouter.php`, `Options.php`, `Activator.php`, `AdminController.php`, `templates/admin/dashboard.php`)
 - **Conflict detection & admin UX** — removed Google Site Kit false positive and added per-user dismissible conflict notices (`ConflictDetector.php`); added 404 rate/row limit settings, User Agent column, one-click Redirect creation from 404 log, and `<form>` submission on Redirects (`AdminController.php`, `dashboard.php`, `404-log.php`, `redirects.php`)
 - **Repository hygiene & translations** — added `.gitignore` / `.gitattributes`, removed stray `messages.mo`, generated `languages/celestial-sitemap.pot`, and updated `languages/celestial-sitemap-ja.po` / `.mo` to 100% coverage (197/197 strings)
+
+- **Uninstall completeness & end-to-end hardening** — `uninstall.php` now deletes `_cel_*` user meta, clears `rewrite_rules` on every site, flushes persistent object caches (`wp_cache_flush()`), and suppresses filesystem unlink warnings; hardened `strict_types=1` hook callbacks (`filterRobotsTxt`, `enqueueAssets`, `saveMetaBox`, `filterTitle`, `filterSeparator`, `invalidateOnSave`), added URI fallback and `HEAD` handling to `IndexNowPinger` / `SitemapRouter`, capped 404 URL/referrer lengths to `VARCHAR(2048)`, added `mbstring`-optional fallbacks, and added full-lifecycle integration tests (`uninstall.php`, `IndexNowPinger.php`, `SitemapRouter.php`, `NotFoundLogger.php`, `HeadManager.php`, `RobotsManager.php`, `AdminController.php`, `templates/admin/404-log.php`, `tests/UninstallTest.php`, `tests/PluginIntegrationTest.php`)
 
 ### 3.7.1
 

@@ -56,6 +56,7 @@ final class CelestialSitemapFakeWpdb
     public string $posts = 'wp_posts';
     public string $postmeta = 'wp_postmeta';
     public string $termmeta = 'wp_termmeta';
+    public string $usermeta = 'wp_usermeta';
 
     /** @var array<string, array<int|string, mixed>> */
     private array $tables = [];
@@ -762,6 +763,24 @@ final class CelestialSitemapFakeWpdb
             return $deleted;
         }
 
+        if (preg_match("/^DELETE FROM {$this->postmeta} WHERE meta_key LIKE '([^']+)'$/", $sql, $m)) {
+            return $this->deleteMatchingMeta($GLOBALS['cel_test_post_meta'], $m[1]);
+        }
+
+        if (preg_match("/^DELETE FROM {$this->termmeta} WHERE meta_key LIKE '([^']+)'$/", $sql, $m)) {
+            return $this->deleteMatchingMeta($GLOBALS['cel_test_term_meta'], $m[1]);
+        }
+
+        if (preg_match("/^DELETE FROM {$this->usermeta} WHERE meta_key LIKE '([^']+)'$/", $sql, $m)) {
+            return $this->deleteMatchingMeta($GLOBALS['cel_test_user_meta'], $m[1]);
+        }
+
+        if (preg_match('/^DROP TABLE IF EXISTS ([a-zA-Z0-9_]+)$/', $sql, $m)) {
+            $table = $m[1];
+            unset($this->tables[$table], $this->schemas[$table], $this->autoIncrement[$table]);
+            return 1;
+        }
+
         if ($sql === "DELETE FROM {$this->prefix}cel_redirects") {
             $count = count($this->tables[$this->prefix . 'cel_redirects'] ?? []);
             $this->tables[$this->prefix . 'cel_redirects'] = [];
@@ -1035,6 +1054,25 @@ final class CelestialSitemapFakeWpdb
     private function normalizeSql(string $sql): string
     {
         return preg_replace('/\s+/', ' ', trim($sql)) ?? trim($sql);
+    }
+
+    private function deleteMatchingMeta(array &$store, string $pattern): int
+    {
+        $deleted = 0;
+        foreach ($store as $objectId => &$meta) {
+            if (! is_array($meta)) {
+                continue;
+            }
+            foreach (array_keys($meta) as $key) {
+                if ($this->likeMatches($pattern, (string) $key)) {
+                    unset($meta[$key]);
+                    $deleted++;
+                }
+            }
+        }
+        unset($meta);
+
+        return $deleted;
     }
 
     private function nextId(string $table): int
@@ -1326,7 +1364,13 @@ function load_plugin_textdomain(string $domain, bool $deprecated = false, string
 
 function is_admin(): bool
 {
-    return false;
+    return (bool) ($GLOBALS['cel_test_is_admin'] ?? false);
+}
+
+function remove_action(string $hook, callable|array|string $callback, int $priority = 10): bool
+{
+    $GLOBALS['cel_wp_removed_actions'][] = [$hook, $callback, $priority];
+    return true;
 }
 
 function __return_false(): bool
@@ -1349,6 +1393,7 @@ function flush_rewrite_rules(bool $hard = true): void
 
 function wp_cache_flush(): void
 {
+    $GLOBALS['cel_test_cache_flushed'] = ((int) ($GLOBALS['cel_test_cache_flushed'] ?? 0)) + 1;
 }
 
 function wp_schedule_event(int $timestamp, string $recurrence, string $hook): bool
@@ -2007,6 +2052,17 @@ function get_term(int $termId, string $taxonomy = ''): ?object
         }
     }
     return null;
+}
+
+function get_the_category(int|false $postId = false): array
+{
+    $id = is_int($postId) ? $postId : (int) get_the_ID();
+    return $GLOBALS['cel_test_post_categories'][$id] ?? [];
+}
+
+function get_post_ancestors(int|object $post): array
+{
+    return [];
 }
 
 function get_queried_object(): mixed

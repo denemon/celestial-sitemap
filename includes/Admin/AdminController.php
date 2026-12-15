@@ -78,8 +78,9 @@ final class AdminController
 
     // ── Assets ───────────────────────────────────────────────────────
 
-    public function enqueueAssets(string $hook): void
+    public function enqueueAssets(?string $hook = ''): void
     {
+        $hook         = (string) $hook;
         $isPluginPage = $this->isPluginAdminPage($hook);
 
         $needsCss = $isPluginPage
@@ -347,8 +348,12 @@ final class AdminController
         <?php
     }
 
-    public function saveMetaBox(int $postId, \WP_Post $post): void
+    public function saveMetaBox(int|string $postId, mixed $post = null): void
     {
+        $postId = (int) $postId;
+        if ($postId <= 0) {
+            return;
+        }
         // Sanitize and unslash nonce before verification.
         $nonce = isset($_POST['cel_meta_nonce'])
             ? sanitize_text_field(wp_unslash($_POST['cel_meta_nonce']))

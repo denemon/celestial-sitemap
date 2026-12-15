@@ -113,14 +113,14 @@ final class RobotsManager
      *
      * When disabled, falls back to WP default + sitemap URL append.
      *
-     * WordPress passes $public as string ('0' or '1'), not bool. Under
-     * declare(strict_types=1), keep this typed as string to avoid TypeError.
+     * WordPress passes $public as string ('0' or '1'), though other plugins or
+     * tests may pass int or bool. Accept string|int|bool under strict_types=1.
      *
-     * @param string $output  Current robots.txt content.
-     * @param string $public  '1' if blog is public, '0' otherwise (WP core passes string).
+     * @param string          $output  Current robots.txt content.
+     * @param string|int|bool $public  Truthy if blog is public, falsy otherwise.
      * @return string
      */
-    public function filterRobotsTxt(string $output, string $public): string
+    public function filterRobotsTxt(string $output, string|int|bool $public): string
     {
         if (! (bool) $public) {
             return $output;

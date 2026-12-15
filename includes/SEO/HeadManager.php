@@ -132,8 +132,9 @@ final class HeadManager
 
     // ── Title ────────────────────────────────────────────────────────
 
-    public function filterTitle(string $title): string
+    public function filterTitle(mixed $title): string
     {
+        $title = is_scalar($title) ? (string) $title : '';
         if (is_singular()) {
             $id = (int) get_the_ID();
             if ($id === 0) {
@@ -190,11 +191,12 @@ final class HeadManager
         return $parts;
     }
 
-    public function filterSeparator(string $sep): string
+    public function filterSeparator(mixed $sep): string
     {
         // WordPress core already pads the separator with spaces in wp_get_document_title().
-        $custom = trim($this->opts->titleSeparator());
-        return $custom !== '' ? $custom : $sep;
+        $fallback = is_scalar($sep) ? (string) $sep : '-';
+        $custom   = trim($this->opts->titleSeparator());
+        return $custom !== '' ? $custom : $fallback;
     }
 
     /**
@@ -356,6 +358,11 @@ final class HeadManager
             }
         }
 
+        // Normalize embedded line breaks in custom/auto descriptions so meta content stays single-line.
+        if ($desc !== '') {
+            $desc = (string) preg_replace('/\s+/', ' ', trim($desc));
+        }
+
         $this->cachedDescription = (string) apply_filters('cel_head_description', $desc);
         return $this->cachedDescription;
     }
@@ -370,7 +377,9 @@ final class HeadManager
             return $text;
         }
         $truncated = mb_substr($text, 0, 157);
-        $lastSpace = mb_strrpos($truncated, ' ');
+        $lastSpace = function_exists('mb_strrpos')
+            ? mb_strrpos($truncated, ' ')
+            : strrpos($truncated, ' ');
         if ($lastSpace !== false && $lastSpace > 100) {
             $truncated = mb_substr($truncated, 0, $lastSpace);
         }

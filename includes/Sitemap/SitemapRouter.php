@@ -190,6 +190,20 @@ final class SitemapRouter
      */
     public function maybeServeEarly(): void
     {
+        if (
+            \is_admin()
+            || (\function_exists('wp_doing_ajax') && \wp_doing_ajax())
+            || (\function_exists('wp_doing_cron') && \wp_doing_cron())
+            || (\defined('WP_CLI') && \WP_CLI)
+        ) {
+            return;
+        }
+
+        $method = \strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        if ($method !== 'GET' && $method !== 'HEAD') {
+            return;
+        }
+
         [$type, $page, $isXsl] = $this->detectFromUri();
 
         if ($type === '' && ! $isXsl) {
@@ -1620,6 +1634,10 @@ final class SitemapRouter
             return;
         }
 
+        if (\strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD') {
+            return;
+        }
+
         echo $html;
     }
 
@@ -2027,12 +2045,16 @@ final class SitemapRouter
 
     // ── Cache invalidation + pre-generation ─────────────────────────
 
-    public function invalidateOnSave(int $postId, \WP_Post $post): void
+    public function invalidateOnSave(int|string $postId, mixed $post = null): void
     {
+        $postId = (int) $postId;
+        if ($postId <= 0 || ! \is_object($post)) {
+            return;
+        }
         if (\wp_is_post_revision($postId) || \wp_is_post_autosave($postId)) {
             return;
         }
-        if (! \in_array($post->post_status, ['publish', 'trash'], true)) {
+        if (! \in_array((string) ($post->post_status ?? ''), ['publish', 'trash'], true)) {
             return;
         }
         $this->invalidateOnce();
@@ -2244,6 +2266,10 @@ final class SitemapRouter
                 \status_header(304);
                 return;
             }
+        }
+
+        if (\strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD') {
+            return;
         }
 
         echo $xml;

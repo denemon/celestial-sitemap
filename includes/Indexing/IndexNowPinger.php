@@ -44,7 +44,7 @@ final class IndexNowPinger
     {
         add_action('init', [$this, 'registerRewrite']);
         add_filter('query_vars', [$this, 'addQueryVars']);
-        add_action('template_redirect', [$this, 'maybeServeKeyFile'], 1);
+        add_action('template_redirect', [$this, 'maybeServeKeyFile'], 0);
         add_action('transition_post_status', [$this, 'handleTransition'], 10, 3);
         add_action('save_post', [$this, 'handlePostSaved'], 99, 2);
         add_action('shutdown', [$this, 'flushPendingPings']);
@@ -71,12 +71,44 @@ final class IndexNowPinger
 
     public function maybeServeKeyFile(): void
     {
-        if ((int) get_query_var(self::KEY_QUERY_VAR) !== 1) {
+        if (! $this->isKeyFileRequest()) {
             return;
         }
         $this->cleanOutputBuffer();
         $this->serveKeyFile();
         exit;
+    }
+
+    /**
+     * Detect requests for the IndexNow key file either via rewrite query var or
+     * direct top-level URI fallback (handles plain permalinks and unflushed rules).
+     */
+    private function isKeyFileRequest(): bool
+    {
+        if ((int) get_query_var(self::KEY_QUERY_VAR) === 1) {
+            return true;
+        }
+
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        if ($method !== 'GET' && $method !== 'HEAD') {
+            return false;
+        }
+
+        $path = wp_parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+        if (! is_string($path) || $path === '') {
+            return false;
+        }
+
+        $path     = rawurldecode($path);
+        $homePath = rtrim((string) wp_parse_url(home_url('/'), PHP_URL_PATH), '/');
+        if ($homePath !== '') {
+            if (! str_starts_with($path, $homePath . '/')) {
+                return false;
+            }
+            $path = substr($path, strlen($homePath));
+        }
+
+        return trim($path, '/') === self::KEY_FILE_SLUG;
     }
 
     /**
@@ -113,6 +145,10 @@ final class IndexNowPinger
             header('X-Robots-Tag: noindex');
             header('X-Content-Type-Options: nosniff');
             header('Cache-Control: public, max-age=86400');
+        }
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD') {
+            return;
         }
 
         echo $key;

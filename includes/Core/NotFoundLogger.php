@@ -57,7 +57,7 @@ final class NotFoundLogger
 
         global $wpdb;
 
-        $url = esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'] ?? ''));
+        $url = mb_substr(esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'] ?? '')), 0, 2048);
         if ($url === '') {
             return;
         }
@@ -70,7 +70,7 @@ final class NotFoundLogger
         if ($rawReferer === '') {
             $rawReferer = (string) wp_get_referer();
         }
-        $referrer  = esc_url_raw($rawReferer);
+        $referrer  = mb_substr(esc_url_raw($rawReferer), 0, 2048);
         $userAgent = mb_substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'] ?? '')), 0, 512);
         $now       = current_time('mysql', true);
 

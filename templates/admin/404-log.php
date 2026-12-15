@@ -45,12 +45,19 @@ if (! defined('ABSPATH')) {
                         admin_url('admin.php')
                     );
                     $ua = (string) ($e->user_agent ?? '');
+                    if ($ua === '') {
+                        $uaDisplay = '—';
+                    } elseif (function_exists('mb_strimwidth')) {
+                        $uaDisplay = mb_strimwidth($ua, 0, 48, '…');
+                    } else {
+                        $uaDisplay = strlen($ua) > 48 ? substr($ua, 0, 45) . '...' : $ua;
+                    }
                     ?>
                     <tr data-id="<?php echo esc_attr((string) $e->id); ?>">
                         <td><?php echo esc_html($e->url); ?></td>
                         <td><?php echo esc_html(number_format_i18n((int) $e->hit_count)); ?></td>
                         <td><?php echo $e->referrer !== '' ? '<a href="' . esc_url($e->referrer) . '" target="_blank" rel="noopener noreferrer">' . esc_html($e->referrer) . '</a>' : '—'; ?></td>
-                        <td title="<?php echo esc_attr($ua); ?>"><?php echo $ua !== '' ? esc_html(mb_strimwidth($ua, 0, 48, '…')) : '—'; ?></td>
+                        <td title="<?php echo esc_attr($ua); ?>"><?php echo esc_html($uaDisplay); ?></td>
                         <td><?php echo esc_html($e->last_seen); ?></td>
                         <td>
                             <a href="<?php echo esc_url($redirectCreateUrl); ?>" class="button"><?php esc_html_e('Redirect', 'celestial-sitemap'); ?></a>

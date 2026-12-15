@@ -121,9 +121,13 @@ abstract class CelestialSitemap_TestCase extends WP_UnitTestCase
         $GLOBALS['cel_test_bloginfo'] = [];
         $GLOBALS['cel_test_timezone'] = 'Asia/Tokyo';
         $GLOBALS['cel_wp_actions'] = [];
+        $GLOBALS['cel_wp_removed_actions'] = [];
+        $GLOBALS['cel_test_is_admin'] = false;
         $_POST = [];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
 
         wp_cache_flush();
+        $GLOBALS['cel_test_cache_flushed'] = 0;
     }
 
     /**
