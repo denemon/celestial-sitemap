@@ -39,13 +39,11 @@ final class IndexNowPingerTest extends CelestialSitemap_TestCase
         $pinger = new IndexNowPinger($options);
 
         ob_start();
-        try {
-            $pinger->serveKeyFile();
-            $this->fail('serveKeyFile should halt via exit sentinel.');
-        } catch (CelestialSitemapAjaxExit) {
-        }
+        $pinger->serveKeyFile();
         $body = (string) ob_get_clean();
 
+        // Must output only the raw key with HTTP 200 and never invoke wp_die().
+        $this->assertSame(200, $GLOBALS['cel_last_status_header']);
         $this->assertSame('test-key-abc123', $body);
     }
 
@@ -182,10 +180,9 @@ final class IndexNowPingerTest extends CelestialSitemap_TestCase
         $this->assertCount(1, $GLOBALS['cel_test_http_calls']);
     }
 
-    public function test_handle_transition_is_noop_when_key_is_empty(): void
+    public function test_handle_transition_lazily_generates_key_and_pings_when_key_is_empty(): void
     {
         $options = new Options();
-        // 明示的に未設定。
         $options->set('cel_indexnow_key', '');
         $GLOBALS['cel_test_registered_post_types'] = ['post'];
 
@@ -200,6 +197,98 @@ final class IndexNowPingerTest extends CelestialSitemap_TestCase
         $pinger = new IndexNowPinger($options);
         $pinger->handleTransition('publish', 'draft', $post);
 
+        $generatedKey = (string) get_option('cel_indexnow_key');
+        $this->assertMatchesRegularExpression('/^[a-zA-Z0-9]{32}$/', $generatedKey);
+        $this->assertCount(1, $GLOBALS['cel_test_http_calls']);
+
+        $payload = json_decode((string) ($GLOBALS['cel_test_http_calls'][0]['args']['body'] ?? ''), true);
+        $this->assertSame($generatedKey, $payload['key']);
+    }
+
+    public function test_new_post_published_with_noindex_metabox_does_not_ping_indexnow(): void
+    {
+        $options = new Options();
+        $options->set('cel_indexnow_key', 'abc123def456ghi789jkl012mno345pq');
+        $GLOBALS['cel_test_registered_post_types'] = ['post'];
+
+        $post = new \WP_Post([
+            'ID'          => 106,
+            'post_type'   => 'post',
+            'post_status' => 'publish',
+            'permalink'   => 'https://example.org/fresh-noindex/',
+        ]);
+        $GLOBALS['cel_test_posts'][106] = $post;
+
+        $_POST = [
+            'cel_meta_nonce' => 'nonce-cel_save_meta',
+            'cel_noindex'    => '1',
+        ];
+
+        $pinger     = new IndexNowPinger($options);
+        $controller = new \CelestialSitemap\Admin\AdminController($options);
+
+        // WordPress hook sequence: transition_post_status -> save_post:10 (meta box) -> save_post:99 (IndexNow).
+        $pinger->handleTransition('publish', 'auto-draft', $post);
+        $this->assertSame([], $GLOBALS['cel_test_http_calls'], 'Ping must be deferred while meta box form is being saved.');
+
+        $controller->saveMetaBox(106, $post);
+        $pinger->handlePostSaved(106, $post);
+
+        $this->assertSame('1', get_post_meta(106, '_cel_noindex', true));
+        $this->assertSame([], $GLOBALS['cel_test_http_calls'], 'Freshly published noindex post must not be sent to IndexNow.');
+    }
+
+    public function test_new_post_published_from_editor_without_noindex_pings_after_save_post(): void
+    {
+        $options = new Options();
+        $options->set('cel_indexnow_key', 'abc123def456ghi789jkl012mno345pq');
+        $GLOBALS['cel_test_registered_post_types'] = ['post'];
+
+        $post = new \WP_Post([
+            'ID'          => 107,
+            'post_type'   => 'post',
+            'post_status' => 'publish',
+            'permalink'   => 'https://example.org/fresh-public/',
+        ]);
+        $GLOBALS['cel_test_posts'][107] = $post;
+
+        $_POST = [
+            'cel_meta_nonce' => 'nonce-cel_save_meta',
+        ];
+
+        $pinger     = new IndexNowPinger($options);
+        $controller = new \CelestialSitemap\Admin\AdminController($options);
+
+        $pinger->handleTransition('publish', 'draft', $post);
         $this->assertSame([], $GLOBALS['cel_test_http_calls']);
+
+        $controller->saveMetaBox(107, $post);
+        $pinger->handlePostSaved(107, $post);
+
+        $this->assertCount(1, $GLOBALS['cel_test_http_calls']);
+    }
+
+    public function test_non_production_environment_skips_indexnow_unless_filtered(): void
+    {
+        $options = new Options();
+        $options->set('cel_indexnow_key', 'abc123def456ghi789jkl012mno345pq');
+        $GLOBALS['cel_test_registered_post_types'] = ['post'];
+        $GLOBALS['cel_test_environment_type']      = 'staging';
+
+        $post = (object) [
+            'ID'          => 108,
+            'post_type'   => 'post',
+            'post_status' => 'publish',
+            'permalink'   => 'https://staging.example.org/post/',
+        ];
+        $GLOBALS['cel_test_posts'][108] = $post;
+
+        $pinger = new IndexNowPinger($options);
+        $pinger->handleTransition('publish', 'draft', $post);
+        $this->assertSame([], $GLOBALS['cel_test_http_calls']);
+
+        add_filter('cel_indexnow_enabled', static fn(): bool => true);
+        $pinger->handleTransition('publish', 'draft', $post);
+        $this->assertCount(1, $GLOBALS['cel_test_http_calls']);
     }
 }

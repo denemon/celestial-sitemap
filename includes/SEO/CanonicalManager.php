@@ -54,9 +54,6 @@ final class CanonicalManager
         $html = '';
         $url  = $this->resolve();
 
-        /** @var string $url Filtered canonical URL for the current request. */
-        $url = (string) apply_filters('cel_canonical_url', $url);
-
         if ($url !== '') {
             $html .= '<link rel="canonical" href="' . esc_url($url) . '" />' . "\n";
         }
@@ -69,6 +66,9 @@ final class CanonicalManager
     /**
      * Resolve the canonical URL for the current request.
      * Result is cached per request.
+     *
+     * The `cel_canonical_url` filter is applied here so every consumer
+     * (head output, OGP, etc.) receives the same resolved value.
      */
     public function resolve(): string
     {
@@ -76,7 +76,10 @@ final class CanonicalManager
             return $this->resolvedUrl;
         }
 
-        $this->resolvedUrl = $this->doResolve();
+        /** @var string $url Filtered canonical URL for the current request. */
+        $url = (string) apply_filters('cel_canonical_url', $this->doResolve());
+
+        $this->resolvedUrl = $url;
         return $this->resolvedUrl;
     }
 
@@ -97,8 +100,9 @@ final class CanonicalManager
         $paged = (int) get_query_var('paged', 0);
 
         if (is_front_page()) {
-            if ($paged > 1) {
-                return (string) get_pagenum_link($paged);
+            $frontPage = max($paged, (int) get_query_var('page', 0));
+            if ($frontPage > 1) {
+                return (string) get_pagenum_link($frontPage);
             }
             return home_url('/');
         }
@@ -158,6 +162,24 @@ final class CanonicalManager
             return get_author_posts_url($author->ID);
         }
 
+        if (is_date()) {
+            if ($paged > 1) {
+                return (string) get_pagenum_link($paged);
+            }
+            $year  = (int) get_query_var('year', 0);
+            $month = (int) get_query_var('monthnum', 0);
+            $day   = (int) get_query_var('day', 0);
+            if ($year > 0 && $month > 0 && $day > 0 && function_exists('get_day_link')) {
+                return (string) get_day_link($year, $month, $day);
+            }
+            if ($year > 0 && $month > 0 && function_exists('get_month_link')) {
+                return (string) get_month_link($year, $month);
+            }
+            if ($year > 0 && function_exists('get_year_link')) {
+                return (string) get_year_link($year);
+            }
+        }
+
         return '';
     }
 
@@ -165,17 +187,28 @@ final class CanonicalManager
     {
         $html = '';
 
-        // Singular paginated posts (<!--nextpage-->)
+        // Singular paginated posts (<!--nextpage-->). This runs at
+        // template_redirect, before the loop sets up the global $page and
+        // $numpages, so derive them from the post content and query vars.
         if (is_singular()) {
-            global $page, $numpages;
-            if ($numpages <= 1) {
-                return '';
-            }
-
             $postId = (int) get_the_ID();
             if ($postId === 0) {
                 return '';
             }
+
+            $post = get_post($postId);
+            if (! $post) {
+                return '';
+            }
+
+            $content  = (string) ($post->post_content ?? '');
+            $numpages = substr_count($content, '<!--nextpage-->') + 1;
+            if ($numpages <= 1) {
+                return '';
+            }
+
+            $page = max(1, (int) get_query_var('page', 1));
+            $page = min($page, $numpages);
 
             if ($page > 1) {
                 $prev = $this->singularPageUrl($postId, $page - 1);
@@ -219,22 +252,22 @@ final class CanonicalManager
      */
     private function singularPageUrl(int $postId, int $pageNum): string
     {
-        if ($pageNum <= 1) {
-            return (string) get_permalink($postId);
-        }
-
-        $link = _wp_link_page($pageNum);
-        if (preg_match('/href="([^"]+)"/', $link, $matches)) {
-            return $matches[1];
-        }
-
         $permalink = get_permalink($postId);
         if (! $permalink) {
             return '';
         }
 
+        if ($pageNum <= 1) {
+            return (string) $permalink;
+        }
+
         if (get_option('permalink_structure')) {
-            return trailingslashit((string) $permalink) . $pageNum . '/';
+            $parts = explode('?', (string) $permalink, 2);
+            $url   = trailingslashit($parts[0]) . $pageNum . '/';
+            if (isset($parts[1])) {
+                $url .= '?' . $parts[1];
+            }
+            return $url;
         }
 
         return add_query_arg('page', $pageNum, (string) $permalink);

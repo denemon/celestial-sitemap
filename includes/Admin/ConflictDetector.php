@@ -9,7 +9,7 @@ if (! defined('ABSPATH')) {
 }
 
 /**
- * Detects competing SEO plugins and displays a non-intrusive admin notice.
+ * Detects competing SEO plugins and displays a dismissible admin notice.
  *
  * Checked plugins:
  *  - Yoast SEO
@@ -19,16 +19,40 @@ if (! defined('ABSPATH')) {
  *  - Google XML Sitemaps (Arne Brachhold)
  *  - XML Sitemap & Google News
  *  - Jetpack (Sitemaps module)
- *  - Google Site Kit (emits its own canonical/robots when Search Console module active)
+ *
+ * Note: Google Site Kit is intentionally NOT flagged because it does not emit
+ * competing canonical or robots meta tags on frontend pages.
  *
  * Detection uses function_exists(), defined(), and class_exists()
  * with autoload disabled to avoid fatal errors.
  */
 final class ConflictDetector
 {
+    private const DISMISS_META_KEY = '_cel_dismissed_conflicts';
+    private const DISMISS_NONCE    = 'cel_dismiss_conflicts';
+
     public function register(): void
     {
+        add_action('admin_init', [$this, 'handleDismiss']);
         add_action('admin_notices', [$this, 'maybeShowNotice']);
+    }
+
+    public function handleDismiss(): void
+    {
+        if (! isset($_GET['cel_dismiss_conflicts']) || ! current_user_can('manage_options')) {
+            return;
+        }
+
+        $nonce = isset($_GET['_wpnonce']) ? sanitize_text_field(wp_unslash((string) $_GET['_wpnonce'])) : '';
+        if ($nonce === '' || ! wp_verify_nonce($nonce, self::DISMISS_NONCE)) {
+            return;
+        }
+
+        $hash   = sanitize_text_field(wp_unslash((string) $_GET['cel_dismiss_conflicts']));
+        $userId = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+        if ($userId > 0 && $hash !== '' && function_exists('update_user_meta')) {
+            update_user_meta($userId, self::DISMISS_META_KEY, $hash);
+        }
     }
 
     public function maybeShowNotice(): void
@@ -42,9 +66,22 @@ final class ConflictDetector
             return;
         }
 
+        $hash   = md5(implode('|', $detected));
+        $userId = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+        if ($userId > 0 && function_exists('get_user_meta')) {
+            if ((string) get_user_meta($userId, self::DISMISS_META_KEY, true) === $hash) {
+                return;
+            }
+        }
+
+        $dismissUrl = add_query_arg([
+            'cel_dismiss_conflicts' => $hash,
+            '_wpnonce'              => wp_create_nonce(self::DISMISS_NONCE),
+        ]);
+
         $names = esc_html(implode(', ', $detected));
         printf(
-            '<div class="notice notice-warning"><p>%s</p></div>',
+            '<div class="notice notice-warning is-dismissible"><p>%s <a href="%s">%s</a></p></div>',
             sprintf(
                 /* translators: %s: comma-separated list of detected SEO plugin names */
                 esc_html__(
@@ -52,7 +89,9 @@ final class ConflictDetector
                     'celestial-sitemap'
                 ),
                 '<strong>' . $names . '</strong>'
-            )
+            ),
+            esc_url($dismissUrl),
+            esc_html__('Dismiss', 'celestial-sitemap')
         );
     }
 
@@ -98,13 +137,6 @@ final class ConflictDetector
             if (\Jetpack::is_module_active('sitemaps')) {
                 $conflicts[] = 'Jetpack Sitemaps';
             }
-        }
-
-        // Google Site Kit — emits its own canonical and robots meta on front pages
-        // when the Search Console module is connected. Flag so the operator can
-        // reconcile the duplicate tags observed in the rendered <head>.
-        if (defined('GOOGLESITEKIT_VERSION') || class_exists('Google\\Site_Kit\\Plugin', false)) {
-            $conflicts[] = 'Google Site Kit';
         }
 
         return $conflicts;

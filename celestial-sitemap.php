@@ -42,12 +42,12 @@ spl_autoload_register(static function (string $class): void {
 });
 
 // ── Activation / Deactivation ────────────────────────────────────────
-register_activation_hook(__FILE__, static function (): void {
-    \CelestialSitemap\Core\Activator::activate();
+register_activation_hook(__FILE__, static function (mixed $networkWide = false): void {
+    \CelestialSitemap\Core\Activator::activate((bool) $networkWide);
 });
 
-register_deactivation_hook(__FILE__, static function (): void {
-    \CelestialSitemap\Core\Deactivator::deactivate();
+register_deactivation_hook(__FILE__, static function (mixed $networkDeactivating = false): void {
+    \CelestialSitemap\Core\Deactivator::deactivate((bool) $networkDeactivating);
 });
 
 // ── Boot ─────────────────────────────────────────────────────────────

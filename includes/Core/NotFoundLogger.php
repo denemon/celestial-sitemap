@@ -33,6 +33,11 @@ final class NotFoundLogger
      */
     private const RATE_LIMIT_WINDOW = 60;
 
+    /**
+     * Transient key storing the start timestamp of the current fixed window.
+     */
+    private const RATE_LIMIT_WINDOW_KEY = 'cel_404_rate_window';
+
     public function register(): void
     {
         add_action('template_redirect', [$this, 'log404'], 99);
@@ -50,9 +55,22 @@ final class NotFoundLogger
 
         global $wpdb;
 
-        $url       = esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'] ?? ''));
-        $referrer  = esc_url_raw(wp_get_referer() ?: '');
-        $userAgent = sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'] ?? ''));
+        $url = esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'] ?? ''));
+        if ($url === '') {
+            return;
+        }
+
+        // wp_get_referer() rejects external referrers via wp_validate_redirect();
+        // read the raw header so cross-site 404 referrers are still recorded.
+        $rawReferer = isset($_SERVER['HTTP_REFERER'])
+            ? wp_unslash((string) $_SERVER['HTTP_REFERER'])
+            : '';
+        if ($rawReferer === '') {
+            $rawReferer = (string) wp_get_referer();
+        }
+        $referrer  = esc_url_raw($rawReferer);
+        $userAgent = mb_substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'] ?? '')), 0, 512);
+        $now       = current_time('mysql', true);
 
         // Rate limit: only throttle genuinely new URLs.
         // Check if this URL already exists (upserts are always allowed).
@@ -72,19 +90,52 @@ final class NotFoundLogger
             }
         }
 
-        // Upsert: insert or increment
-        $result = $wpdb->query($wpdb->prepare(
-            "INSERT INTO {$wpdb->prefix}cel_404_log (url, referrer, user_agent, hit_count, first_seen, last_seen)
-             VALUES (%s, %s, %s, 1, NOW(), NOW())
-             ON DUPLICATE KEY UPDATE
-                hit_count  = hit_count + 1,
-                last_seen  = NOW(),
-                referrer   = VALUES(referrer),
-                user_agent = VALUES(user_agent)",
-            $url,
-            $referrer,
-            mb_substr($userAgent, 0, 512)
-        ));
+        if ($exists) {
+            // Update by the full URL instead of ON DUPLICATE KEY. The unique
+            // index only covers the first 191 characters, so long URLs that
+            // share a prefix must not overwrite each other.
+            $result = $wpdb->query($wpdb->prepare(
+                "UPDATE {$wpdb->prefix}cel_404_log
+                 SET hit_count = hit_count + 1, last_seen = %s, referrer = %s, user_agent = %s
+                 WHERE url = %s",
+                $now,
+                $referrer,
+                $userAgent,
+                $url
+            ));
+        } elseif (mb_strlen($url) > 191) {
+            // Plain insert: if another long URL owns the same 191-character
+            // unique prefix, the insert fails and we skip this entry rather
+            // than corrupting the other row.
+            $result = $wpdb->insert(
+                $wpdb->prefix . 'cel_404_log',
+                [
+                    'url'        => $url,
+                    'referrer'   => $referrer,
+                    'user_agent' => $userAgent,
+                    'hit_count'  => 1,
+                    'first_seen' => $now,
+                    'last_seen'  => $now,
+                ],
+                ['%s', '%s', '%s', '%d', '%s', '%s']
+            );
+        } else {
+            $result = $wpdb->query($wpdb->prepare(
+                "INSERT INTO {$wpdb->prefix}cel_404_log (url, referrer, user_agent, hit_count, first_seen, last_seen)
+                 VALUES (%s, %s, %s, 1, %s, %s)
+                 ON DUPLICATE KEY UPDATE
+                    hit_count  = hit_count + 1,
+                    last_seen  = %s,
+                    referrer   = VALUES(referrer),
+                    user_agent = VALUES(user_agent)",
+                $url,
+                $referrer,
+                $userAgent,
+                $now,
+                $now,
+                $now
+            ));
+        }
 
         if ($result !== false && ! $exists) {
             delete_transient('cel_404_row_count');
@@ -102,19 +153,25 @@ final class NotFoundLogger
             return true; // Disabled
         }
 
-        $count = (int) get_transient(self::RATE_LIMIT_KEY);
+        $now         = time();
+        $windowStart = (int) get_transient(self::RATE_LIMIT_WINDOW_KEY);
 
+        // Start a new fixed window when none exists or the window expired.
+        if ($windowStart <= 0 || ($now - $windowStart) >= self::RATE_LIMIT_WINDOW) {
+            set_transient(self::RATE_LIMIT_KEY, 1, self::RATE_LIMIT_WINDOW);
+            set_transient(self::RATE_LIMIT_WINDOW_KEY, $now, self::RATE_LIMIT_WINDOW);
+            return true;
+        }
+
+        $count = (int) get_transient(self::RATE_LIMIT_KEY);
         if ($count >= $maxPerMinute) {
             return false;
         }
 
-        // Increment counter. If transient didn't exist, set it with TTL.
-        if ($count === 0) {
-            set_transient(self::RATE_LIMIT_KEY, 1, self::RATE_LIMIT_WINDOW);
-        } else {
-            // Increment without resetting TTL by using wp_cache if available
-            set_transient(self::RATE_LIMIT_KEY, $count + 1, self::RATE_LIMIT_WINDOW);
-        }
+        // Keep the original window start/expiry so repeated hits do not extend
+        // the sliding window indefinitely.
+        $remaining = \max(1, self::RATE_LIMIT_WINDOW - ($now - $windowStart));
+        set_transient(self::RATE_LIMIT_KEY, $count + 1, $remaining);
 
         return true;
     }
@@ -143,9 +200,12 @@ final class NotFoundLogger
     public function cleanup(): void
     {
         global $wpdb;
-        $wpdb->query(
-            "DELETE FROM {$wpdb->prefix}cel_404_log WHERE last_seen < DATE_SUB(NOW(), INTERVAL 90 DAY)"
-        );
+
+        $cutoff = gmdate('Y-m-d H:i:s', time() - (90 * 86400));
+        $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$wpdb->prefix}cel_404_log WHERE last_seen < %s",
+            $cutoff
+        ));
 
         // Refresh the row count cache after cleanup
         delete_transient('cel_404_row_count');

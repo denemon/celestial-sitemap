@@ -92,7 +92,7 @@ if (! defined('ABSPATH')) {
         <div class="cel-card">
             <h2><?php esc_html_e('Preview', 'celestial-sitemap'); ?></h2>
             <p>
-                <a href="<?php echo esc_url(home_url('/robots.txt')); ?>" target="_blank" class="button">
+                <a href="<?php echo esc_url(home_url('/robots.txt')); ?>" target="_blank" rel="noopener noreferrer" class="button">
                     <?php esc_html_e('View Current robots.txt', 'celestial-sitemap'); ?>
                 </a>
             </p>

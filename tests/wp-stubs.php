@@ -141,6 +141,17 @@ final class CelestialSitemapFakeWpdb
         return [];
     }
 
+    public function allAutoloadOptions(): array
+    {
+        $out = [];
+        foreach ($this->tables[$this->options] ?? [] as $name => $row) {
+            if (! empty($row['autoload'])) {
+                $out[$name] = $row['option_value'];
+            }
+        }
+        return $out;
+    }
+
     public function hasTable(string $table): bool
     {
         return array_key_exists($table, $this->tables);
@@ -201,6 +212,141 @@ final class CelestialSitemapFakeWpdb
             return null;
         }
 
+        if (
+            str_starts_with($template, "SELECT COUNT(*) FROM {$this->posts} p LEFT JOIN {$this->postmeta} noidx")
+            && str_contains($template, 'WHERE p.post_type = %s AND p.post_status = \'publish\'')
+            && str_contains($template, 'AND noidx.post_id IS NULL')
+        ) {
+            $postType = (string) ($args[0] ?? '');
+            $excludeProtected = str_contains($template, "post_password = ''");
+            $count    = 0;
+
+            foreach ($GLOBALS['cel_test_posts'] as $post) {
+                if ((string) ($post->post_type ?? '') !== $postType) {
+                    continue;
+                }
+                if (($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
+                    continue;
+                }
+                $noindex = $GLOBALS['cel_test_post_meta'][(int) ($post->ID ?? 0)]['_cel_noindex'] ?? '';
+                if ((string) $noindex === '1') {
+                    continue;
+                }
+                $count++;
+            }
+
+            return $count;
+        }
+
+        if (
+            str_starts_with($template, "SELECT COUNT(DISTINCT p.ID) FROM {$this->posts} p INNER JOIN {$this->postmeta} pm")
+            && str_contains($template, "pm.meta_key = '_thumbnail_id'")
+        ) {
+            $postTypes = array_map('strval', $args);
+            $excludeProtected = str_contains($template, "post_password = ''");
+            $count = 0;
+
+            foreach ($GLOBALS['cel_test_posts'] as $post) {
+                if (! in_array((string) ($post->post_type ?? ''), $postTypes, true)) {
+                    continue;
+                }
+                if (($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
+                    continue;
+                }
+                $id = (int) ($post->ID ?? 0);
+                if ((string) ($GLOBALS['cel_test_post_meta'][$id]['_cel_noindex'] ?? '') === '1') {
+                    continue;
+                }
+                if ((int) ($GLOBALS['cel_test_post_meta'][$id]['_thumbnail_id'] ?? 0) <= 0) {
+                    continue;
+                }
+                $count++;
+            }
+
+            return $count;
+        }
+
+        if (
+            str_starts_with($template, "SELECT COUNT(*) FROM {$this->posts} LEFT JOIN {$this->postmeta} noidx")
+            && str_contains($template, 'youtube.com/watch')
+        ) {
+            $postTypes = array_map('strval', $args);
+            $excludeProtected = str_contains($template, "post_password = ''");
+            $count = 0;
+
+            foreach ($GLOBALS['cel_test_posts'] as $post) {
+                if (! in_array((string) ($post->post_type ?? ''), $postTypes, true)) {
+                    continue;
+                }
+                if (($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
+                    continue;
+                }
+                $id = (int) ($post->ID ?? 0);
+                if ((string) ($GLOBALS['cel_test_post_meta'][$id]['_cel_noindex'] ?? '') === '1') {
+                    continue;
+                }
+                $content = (string) ($post->post_content ?? '');
+                if (
+                    ! str_contains($content, 'youtube.com/watch')
+                    && ! str_contains($content, 'youtube.com/embed/')
+                    && ! str_contains($content, 'youtube.com/shorts/')
+                    && ! str_contains($content, 'youtube.com/live/')
+                    && ! str_contains($content, 'youtube.com/v/')
+                    && ! str_contains($content, 'youtube-nocookie.com/')
+                    && ! str_contains($content, 'youtu.be/')
+                ) {
+                    continue;
+                }
+                $count++;
+            }
+
+            return $count;
+        }
+
+        if (
+            str_starts_with($template, "SELECT p.post_modified_gmt FROM {$this->posts} p LEFT JOIN {$this->postmeta} noidx")
+            && str_contains($template, 'ORDER BY p.post_modified_gmt DESC LIMIT 1')
+        ) {
+            if (str_contains($template, 'p.post_type = %s')) {
+                $postTypes = [(string) ($args[0] ?? '')];
+            } else {
+                $postTypes = array_map('strval', $args);
+            }
+            $excludeProtected = str_contains($template, "post_password = ''");
+
+            $latest = null;
+            foreach ($GLOBALS['cel_test_posts'] as $post) {
+                if (! in_array((string) ($post->post_type ?? ''), $postTypes, true)) {
+                    continue;
+                }
+                if (($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
+                    continue;
+                }
+                $noindex = $GLOBALS['cel_test_post_meta'][(int) ($post->ID ?? 0)]['_cel_noindex'] ?? '';
+                if ((string) $noindex === '1') {
+                    continue;
+                }
+                $modified = (string) ($post->post_modified_gmt ?? '');
+                if ($modified !== '' && ($latest === null || $modified > $latest)) {
+                    $latest = $modified;
+                }
+            }
+
+            return $latest;
+        }
+
         return null;
     }
 
@@ -211,10 +357,16 @@ final class CelestialSitemapFakeWpdb
     {
         [$template, $args, $sql] = $this->normalizeQuery($query);
 
-        if ($sql === "SELECT option_name, option_value FROM {$this->options} WHERE option_name LIKE 'cel\\_%'") {
+        if (
+            $sql === "SELECT option_name, option_value FROM {$this->options} WHERE option_name LIKE 'cel\\_%'"
+            || $template === "SELECT option_name, option_value FROM {$this->options} WHERE option_name LIKE %s"
+        ) {
+            $pattern = $template === "SELECT option_name, option_value FROM {$this->options} WHERE option_name LIKE %s"
+                ? (string) ($args[0] ?? 'cel\\_%')
+                : 'cel\\_%';
             $rows = [];
             foreach ($this->tables[$this->options] as $name => $row) {
-                if ($this->likeMatches('cel\\_%', (string) $name)) {
+                if ($this->likeMatches($pattern, (string) $name)) {
                     $rows[] = [
                         'option_name'  => $name,
                         'option_value' => $row['option_value'],
@@ -318,7 +470,7 @@ final class CelestialSitemapFakeWpdb
             return null;
         }
 
-        if ($template === "SELECT id, source_url, target_url, status_code FROM {$this->prefix}cel_redirects WHERE match_type = 'prefix' AND %s LIKE CONCAT(source_url, '%%') ORDER BY CHAR_LENGTH(source_url) DESC, id ASC LIMIT 1") {
+        if ($template === "SELECT id, source_url, target_url, status_code FROM {$this->prefix}cel_redirects WHERE match_type = 'prefix' AND LEFT(%s, CHAR_LENGTH(source_url)) = source_url ORDER BY CHAR_LENGTH(source_url) DESC, id ASC LIMIT 1") {
             $path = (string) ($args[0] ?? '');
             $matches = [];
 
@@ -366,13 +518,20 @@ final class CelestialSitemapFakeWpdb
             return $this->schemas[$this->prefix . 'cel_redirects'] ?? [];
         }
 
-        if ($template === "SELECT ID FROM {$this->posts} WHERE post_type = 'post' AND post_status = 'publish' AND post_date_gmt >= %s ORDER BY post_date_gmt DESC LIMIT %d") {
+        if (
+            str_starts_with($template, "SELECT ID FROM {$this->posts} WHERE post_type = 'post' AND post_status = 'publish'")
+            && str_contains($template, 'AND post_date_gmt >= %s ORDER BY post_date_gmt DESC LIMIT %d')
+        ) {
             $cutoff = (string) ($args[0] ?? '');
             $limit  = (int) ($args[1] ?? 0);
+            $excludeProtected = str_contains($template, "post_password = ''");
             $rows   = [];
 
             foreach ($GLOBALS['cel_test_posts'] as $post) {
                 if (($post->post_type ?? '') !== 'post' || ($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
                     continue;
                 }
                 if (($post->post_date_gmt ?? '') < $cutoff) {
@@ -387,6 +546,129 @@ final class CelestialSitemapFakeWpdb
                 static fn(object $post): int => (int) $post->ID,
                 $limit > 0 ? array_slice($rows, 0, $limit) : $rows
             );
+        }
+
+        if (
+            str_starts_with($template, "SELECT p.ID FROM {$this->posts} p LEFT JOIN {$this->postmeta} noidx")
+            && str_contains($template, 'WHERE p.post_type = %s AND p.post_status = \'publish\'')
+            && str_contains($template, 'ORDER BY p.post_modified_gmt DESC LIMIT %d OFFSET %d')
+        ) {
+            $postType = (string) ($args[0] ?? '');
+            $limit    = (int) ($args[1] ?? 0);
+            $offset   = (int) ($args[2] ?? 0);
+            $excludeProtected = str_contains($template, "post_password = ''");
+            $rows     = [];
+
+            foreach ($GLOBALS['cel_test_posts'] as $post) {
+                if ((string) ($post->post_type ?? '') !== $postType) {
+                    continue;
+                }
+                if (($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
+                    continue;
+                }
+                $noindex = $GLOBALS['cel_test_post_meta'][(int) ($post->ID ?? 0)]['_cel_noindex'] ?? '';
+                if ((string) $noindex === '1') {
+                    continue;
+                }
+                $rows[] = $post;
+            }
+
+            usort($rows, static fn(object $a, object $b): int => strcmp((string) ($b->post_modified_gmt ?? ''), (string) ($a->post_modified_gmt ?? '')));
+
+            $sliced = array_slice($rows, $offset, $limit > 0 ? $limit : null);
+
+            return array_map(static fn(object $post): int => (int) $post->ID, $sliced);
+        }
+
+        if (
+            str_starts_with($template, "SELECT ID FROM {$this->posts} LEFT JOIN {$this->postmeta} noidx")
+            && str_contains($template, 'youtube.com/watch')
+            && str_contains($template, 'ORDER BY post_modified_gmt DESC LIMIT %d OFFSET %d')
+        ) {
+            $postTypeCount = max(0, count($args) - 2);
+            $postTypes     = array_map('strval', array_slice($args, 0, $postTypeCount));
+            $limit         = (int) ($args[$postTypeCount] ?? 0);
+            $offset        = (int) ($args[$postTypeCount + 1] ?? 0);
+            $excludeProtected = str_contains($template, "post_password = ''");
+            $rows          = [];
+
+            foreach ($GLOBALS['cel_test_posts'] as $post) {
+                if (! in_array((string) ($post->post_type ?? ''), $postTypes, true)) {
+                    continue;
+                }
+                if (($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
+                    continue;
+                }
+                $id = (int) ($post->ID ?? 0);
+                if ((string) ($GLOBALS['cel_test_post_meta'][$id]['_cel_noindex'] ?? '') === '1') {
+                    continue;
+                }
+                $content = (string) ($post->post_content ?? '');
+                if (
+                    ! str_contains($content, 'youtube.com/watch')
+                    && ! str_contains($content, 'youtube.com/embed/')
+                    && ! str_contains($content, 'youtube.com/shorts/')
+                    && ! str_contains($content, 'youtube.com/live/')
+                    && ! str_contains($content, 'youtube.com/v/')
+                    && ! str_contains($content, 'youtube-nocookie.com/')
+                    && ! str_contains($content, 'youtu.be/')
+                ) {
+                    continue;
+                }
+                $rows[] = $post;
+            }
+
+            usort($rows, static fn(object $a, object $b): int => strcmp((string) ($b->post_modified_gmt ?? ''), (string) ($a->post_modified_gmt ?? '')));
+            $sliced = array_slice($rows, $offset, $limit > 0 ? $limit : null);
+
+            return array_map(static fn(object $post): int => (int) $post->ID, $sliced);
+        }
+
+        if (
+            (
+                str_starts_with($template, "SELECT p.ID FROM {$this->posts} p INNER JOIN {$this->postmeta} pm")
+                || str_starts_with($template, "SELECT DISTINCT p.ID FROM {$this->posts} p INNER JOIN {$this->postmeta} pm")
+            )
+            && str_contains($template, "pm.meta_key = '_thumbnail_id'")
+            && str_contains($template, 'ORDER BY p.post_modified_gmt DESC LIMIT %d OFFSET %d')
+        ) {
+            $postTypeCount = max(0, count($args) - 2);
+            $postTypes     = array_map('strval', array_slice($args, 0, $postTypeCount));
+            $limit         = (int) ($args[$postTypeCount] ?? 0);
+            $offset        = (int) ($args[$postTypeCount + 1] ?? 0);
+            $excludeProtected = str_contains($template, "post_password = ''");
+            $rows          = [];
+
+            foreach ($GLOBALS['cel_test_posts'] as $post) {
+                if (! in_array((string) ($post->post_type ?? ''), $postTypes, true)) {
+                    continue;
+                }
+                if (($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
+                    continue;
+                }
+                $id = (int) ($post->ID ?? 0);
+                if ((string) ($GLOBALS['cel_test_post_meta'][$id]['_cel_noindex'] ?? '') === '1') {
+                    continue;
+                }
+                if ((int) ($GLOBALS['cel_test_post_meta'][$id]['_thumbnail_id'] ?? 0) <= 0) {
+                    continue;
+                }
+                $rows[] = $post;
+            }
+
+            usort($rows, static fn(object $a, object $b): int => strcmp((string) ($b->post_modified_gmt ?? ''), (string) ($a->post_modified_gmt ?? '')));
+            $sliced = array_slice($rows, $offset, $limit > 0 ? $limit : null);
+
+            return array_map(static fn(object $post): int => (int) $post->ID, $sliced);
         }
 
         if ($template === "SELECT ID FROM {$this->posts} WHERE post_type = 'post' AND post_status = 'publish' ORDER BY post_date_gmt DESC LIMIT %d") {
@@ -422,6 +704,7 @@ final class CelestialSitemapFakeWpdb
             $postTypes     = array_map('strval', array_slice($args, 0, $postTypeCount));
             $cutoff        = (string) ($args[$postTypeCount] ?? '');
             $limit         = (int) ($args[$postTypeCount + 1] ?? 0);
+            $excludeProtected = str_contains($template, "post_password = ''");
             $rows          = [];
 
             foreach ($GLOBALS['cel_test_posts'] as $post) {
@@ -429,6 +712,9 @@ final class CelestialSitemapFakeWpdb
                     continue;
                 }
                 if (($post->post_status ?? '') !== 'publish') {
+                    continue;
+                }
+                if ($excludeProtected && (string) ($post->post_password ?? '') !== '') {
                     continue;
                 }
                 if (($post->post_modified_gmt ?? '') < $cutoff) {
@@ -492,8 +778,8 @@ final class CelestialSitemapFakeWpdb
             return $count;
         }
 
-        if ($sql === "DELETE FROM {$this->prefix}cel_404_log WHERE last_seen < DATE_SUB(NOW(), INTERVAL 90 DAY)") {
-            $threshold = time() - (90 * DAY_IN_SECONDS);
+        if ($template === "DELETE FROM {$this->prefix}cel_404_log WHERE last_seen < %s") {
+            $threshold = strtotime((string) ($args[0] ?? '')) ?: (time() - (90 * DAY_IN_SECONDS));
             $remaining = [];
             $deleted = 0;
 
@@ -510,6 +796,31 @@ final class CelestialSitemapFakeWpdb
             $this->tables[$this->prefix . 'cel_404_log'] = $remaining;
 
             return $deleted;
+        }
+
+        if ($template === "UPDATE {$this->prefix}cel_404_log SET hit_count = hit_count + 1, last_seen = %s, referrer = %s, user_agent = %s WHERE url = %s") {
+            $now      = (string) ($args[0] ?? gmdate('Y-m-d H:i:s'));
+            $referrer = (string) ($args[1] ?? '');
+            $agent    = (string) ($args[2] ?? '');
+            $url      = (string) ($args[3] ?? '');
+            $updated  = 0;
+
+            if (! isset($this->tables[$this->prefix . 'cel_404_log'])) {
+                return 0;
+            }
+
+            foreach ($this->tables[$this->prefix . 'cel_404_log'] as &$row) {
+                if (($row['url'] ?? null) === $url) {
+                    $row['hit_count']  = (int) ($row['hit_count'] ?? 0) + 1;
+                    $row['last_seen']  = $now;
+                    $row['referrer']   = $referrer;
+                    $row['user_agent'] = $agent;
+                    $updated++;
+                }
+            }
+            unset($row);
+
+            return $updated;
         }
 
         if ($template === "UPDATE {$this->prefix}cel_redirects SET hit_count = hit_count + 1 WHERE id = %d") {
@@ -645,6 +956,11 @@ final class CelestialSitemapFakeWpdb
         $this->tables[$table] = $remaining;
 
         return $deleted;
+    }
+
+    public function esc_like(string $text): string
+    {
+        return addcslashes($text, '_%\\');
     }
 
     public function getOption(string $name): mixed
@@ -797,6 +1113,66 @@ final class WP_Error
     }
 }
 
+if (! class_exists('WP_Post')) {
+    class WP_Post
+    {
+        public int $ID = 0;
+        public string $post_type = 'post';
+        public string $post_status = 'publish';
+        public string $post_title = '';
+        public string $post_content = '';
+        public string $post_excerpt = '';
+        public string $post_password = '';
+        public int $post_author = 1;
+        public string $post_date_gmt = '';
+        public string $post_modified_gmt = '';
+        public string $permalink = '';
+
+        /** @param array<string, mixed> $props */
+        public function __construct(array $props = [])
+        {
+            foreach ($props as $key => $value) {
+                $this->{$key} = $value;
+            }
+        }
+    }
+}
+
+if (! class_exists('WP_Term')) {
+    class WP_Term
+    {
+        public int $term_id = 0;
+        public string $name = '';
+        public string $slug = '';
+        public string $taxonomy = 'category';
+        public string $description = '';
+
+        /** @param array<string, mixed> $props */
+        public function __construct(array $props = [])
+        {
+            foreach ($props as $key => $value) {
+                $this->{$key} = $value;
+            }
+        }
+    }
+}
+
+if (! class_exists('WP_User')) {
+    class WP_User
+    {
+        public int $ID = 0;
+        public string $display_name = '';
+
+        /** @param array<string, mixed> $props */
+        public function __construct(array $props = [])
+        {
+            foreach ($props as $key => $value) {
+                $this->{$key} = $value;
+            }
+        }
+    }
+}
+
 final class CelestialSitemapAjaxExit extends \RuntimeException
 {
 }
@@ -877,6 +1253,20 @@ function celestial_sitemap_test_bootstrap(): void
     $GLOBALS['cel_test_posts'] = [];
     $GLOBALS['cel_test_post_meta'] = [];
     $GLOBALS['cel_test_taxonomies'] = [];
+    $GLOBALS['cel_test_post_type_objects'] = [];
+    $GLOBALS['cel_test_menu_prefixes'] = [];
+    $GLOBALS['cel_test_translations'] = [];
+    $GLOBALS['cel_test_multisite'] = false;
+    $GLOBALS['cel_test_site_ids'] = [1];
+    $GLOBALS['cel_test_current_blog_id'] = 1;
+    $GLOBALS['cel_test_blog_stack'] = [];
+    $GLOBALS['cel_test_switched_blogs'] = [];
+    $GLOBALS['cel_test_environment_type'] = 'production';
+    $GLOBALS['cel_test_author_meta'] = [];
+    $GLOBALS['cel_test_user_meta'] = [];
+    $GLOBALS['cel_test_current_user_id'] = 1;
+    $GLOBALS['cel_test_term_ancestors'] = [];
+    $GLOBALS['cel_test_locale'] = 'en_US';
     $GLOBALS['cel_test_user_caps'] = [];
     $GLOBALS['cel_test_conditionals'] = [];
     $GLOBALS['cel_test_query_vars'] = [];
@@ -1436,6 +1826,20 @@ function get_post_meta(int $postId, string $key, bool $single = false): mixed
     return $GLOBALS['cel_test_post_meta'][$postId][$key] ?? '';
 }
 
+function update_post_meta(int $postId, string $metaKey, mixed $metaValue): bool
+{
+    $GLOBALS['cel_test_post_meta'][$postId][$metaKey] = $metaValue;
+
+    return true;
+}
+
+function delete_post_meta(int $postId, string $metaKey): bool
+{
+    unset($GLOBALS['cel_test_post_meta'][$postId][$metaKey]);
+
+    return true;
+}
+
 function get_permalink(int|object|null $post = null): string|false
 {
     $postObject = is_object($post) ? $post : get_post($post);
@@ -1536,6 +1940,75 @@ function get_pagenum_link(int $pagenum = 1): string
     return 'https://example.org/page/' . $pagenum . '/';
 }
 
+function add_query_arg(string|array $key, mixed $value = false, ?string $url = null): string
+{
+    if (is_array($key)) {
+        $base   = is_string($value) ? $value : 'https://example.org/wp-admin/';
+        $params = $key;
+    } else {
+        $base   = $url ?? 'https://example.org/wp-admin/';
+        $params = [$key => $value];
+    }
+
+    $sep = str_contains($base, '?') ? '&' : '?';
+    return $base . $sep . http_build_query($params);
+}
+
+function get_year_link(int $year): string
+{
+    return sprintf('https://example.org/%04d/', $year);
+}
+
+function get_month_link(int $year, int $month): string
+{
+    return sprintf('https://example.org/%04d/%02d/', $year, $month);
+}
+
+function get_day_link(int $year, int $month, int $day): string
+{
+    return sprintf('https://example.org/%04d/%02d/%02d/', $year, $month, $day);
+}
+
+function wp_load_alloptions(): array
+{
+    global $wpdb;
+    return $wpdb instanceof CelestialSitemapFakeWpdb ? $wpdb->allAutoloadOptions() : [];
+}
+
+function get_current_user_id(): int
+{
+    return (int) ($GLOBALS['cel_test_current_user_id'] ?? 1);
+}
+
+function get_user_meta(int $userId, string $key = '', bool $single = false): mixed
+{
+    if ($key === '') {
+        return $GLOBALS['cel_test_user_meta'][$userId] ?? [];
+    }
+    return $GLOBALS['cel_test_user_meta'][$userId][$key] ?? '';
+}
+
+function update_user_meta(int $userId, string $key, mixed $value): bool
+{
+    $GLOBALS['cel_test_user_meta'][$userId][$key] = $value;
+    return true;
+}
+
+function get_ancestors(int $objectId, string $objectType = ''): array
+{
+    return $GLOBALS['cel_test_term_ancestors'][$objectType][$objectId] ?? [];
+}
+
+function get_term(int $termId, string $taxonomy = ''): ?object
+{
+    foreach ($GLOBALS['cel_test_terms'][$taxonomy] ?? [] as $term) {
+        if ((int) ($term->term_id ?? 0) === $termId) {
+            return $term;
+        }
+    }
+    return null;
+}
+
 function get_queried_object(): mixed
 {
     return $GLOBALS['cel_test_queried_object'];
@@ -1611,9 +2084,14 @@ function is_paged(): bool
     return (bool) ($GLOBALS['cel_test_conditionals']['is_paged'] ?? false);
 }
 
-function post_password_required(object|null $post = null): bool
+function post_password_required(int|object|null $post = null): bool
 {
-    return false;
+    $postObject = is_object($post) ? $post : get_post($post);
+    if (! $postObject) {
+        return false;
+    }
+
+    return (string) ($postObject->post_password ?? '') !== '';
 }
 
 function strip_shortcodes(string $content): string
@@ -1661,17 +2139,176 @@ function wp_salt(string $scheme = 'auth'): string
 
 function __(string $text, string $domain = 'default'): string
 {
-    return $text;
+    return (string) ($GLOBALS['cel_test_translations'][$domain][$text] ?? $text);
 }
 
 function esc_html__(string $text, string $domain = 'default'): string
 {
-    return $text;
+    return esc_html(__($text, $domain));
+}
+
+function esc_html_e(string $text, string $domain = 'default'): void
+{
+    echo esc_html(__($text, $domain));
+}
+
+function esc_attr_e(string $text, string $domain = 'default'): void
+{
+    echo esc_attr(__($text, $domain));
+}
+
+function sanitize_title(string $title): string
+{
+    $slug = strtolower(trim($title));
+    $slug = preg_replace('/[^a-z0-9_-]+/u', '-', $slug) ?? $slug;
+    $slug = trim($slug, '-');
+    if ($slug === '' && trim($title) !== '') {
+        return rawurlencode(strtolower(trim($title)));
+    }
+    return $slug;
+}
+
+function add_menu_page(
+    string $pageTitle,
+    string $menuTitle,
+    string $capability,
+    string $menuSlug,
+    callable|string $callback = '',
+    string $iconUrl = '',
+    int|float|null $position = null
+): string {
+    $GLOBALS['cel_test_menu_prefixes'][$menuSlug] = sanitize_title($menuTitle);
+    return 'toplevel_page_' . $menuSlug;
+}
+
+function add_submenu_page(
+    string $parentSlug,
+    string $pageTitle,
+    string $menuTitle,
+    string $capability,
+    string $menuSlug,
+    callable|string $callback = '',
+    int|float|null $position = null
+): string|false {
+    if ($parentSlug === $menuSlug) {
+        return 'toplevel_page_' . $parentSlug;
+    }
+    $prefix = $GLOBALS['cel_test_menu_prefixes'][$parentSlug] ?? sanitize_title($parentSlug);
+    return $prefix . '_page_' . $menuSlug;
+}
+
+function get_post_type_object(string $postType): ?object
+{
+    if (isset($GLOBALS['cel_test_post_type_objects'][$postType])) {
+        return $GLOBALS['cel_test_post_type_objects'][$postType];
+    }
+    if (post_type_exists($postType)) {
+        return (object) [
+            'name'        => $postType,
+            'public'      => true,
+            'has_archive' => false,
+            'label'       => ucfirst($postType),
+            'labels'      => (object) ['name' => ucfirst($postType)],
+        ];
+    }
+    return null;
+}
+
+function has_excerpt(int|object|null $post = null): bool
+{
+    $postObject = is_object($post) ? $post : get_post($post);
+    return $postObject !== null && trim((string) ($postObject->post_excerpt ?? '')) !== '';
+}
+
+function get_the_excerpt(int|object|null $post = null): string
+{
+    $postObject = is_object($post) ? $post : get_post($post);
+    return $postObject !== null ? (string) ($postObject->post_excerpt ?? '') : '';
+}
+
+function wp_trim_words(string $text, int $numWords = 55, ?string $more = null): string
+{
+    $more ??= '&hellip;';
+    $text = trim(preg_replace('/\s+/', ' ', wp_strip_all_tags($text)) ?? '');
+    if ($text === '') {
+        return '';
+    }
+    $words = preg_split('/\s+/', $text) ?: [];
+    if (count($words) <= $numWords) {
+        return $text;
+    }
+    return implode(' ', array_slice($words, 0, $numWords)) . $more;
+}
+
+function get_the_author_meta(string $field = '', int|false $userId = false): string
+{
+    $id = is_int($userId) ? $userId : 0;
+    if (isset($GLOBALS['cel_test_author_meta'][$id][$field])) {
+        return (string) $GLOBALS['cel_test_author_meta'][$id][$field];
+    }
+
+    return $field === 'display_name' ? 'Test Author' : '';
+}
+
+function get_author_posts_url(int $authorId): string
+{
+    return 'https://example.org/author/test/';
+}
+
+function get_site_icon_url(int $size = 512): string
+{
+    return '';
+}
+
+function wp_get_attachment_url(int $attachmentId): string|false
+{
+    $url = $GLOBALS['cel_test_post_meta'][$attachmentId]['_attachment_url'] ?? '';
+    return $url !== '' ? (string) $url : false;
 }
 
 function get_current_blog_id(): int
 {
+    return (int) ($GLOBALS['cel_test_current_blog_id'] ?? 1);
+}
+
+function is_multisite(): bool
+{
+    return (bool) ($GLOBALS['cel_test_multisite'] ?? false);
+}
+
+function get_current_network_id(): int
+{
     return 1;
+}
+
+/**
+ * @param array<string, mixed> $args
+ * @return array<int, int>
+ */
+function get_sites(array $args = []): array
+{
+    return $GLOBALS['cel_test_site_ids'] ?? [1];
+}
+
+function switch_to_blog(int $blogId): bool
+{
+    $GLOBALS['cel_test_blog_stack'][] = get_current_blog_id();
+    $GLOBALS['cel_test_current_blog_id'] = $blogId;
+    $GLOBALS['cel_test_switched_blogs'][] = $blogId;
+    return true;
+}
+
+function restore_current_blog(): bool
+{
+    if (! empty($GLOBALS['cel_test_blog_stack'])) {
+        $GLOBALS['cel_test_current_blog_id'] = (int) array_pop($GLOBALS['cel_test_blog_stack']);
+    }
+    return true;
+}
+
+function wp_get_environment_type(): string
+{
+    return (string) ($GLOBALS['cel_test_environment_type'] ?? 'production');
 }
 
 function wp_mkdir_p(string $target): bool

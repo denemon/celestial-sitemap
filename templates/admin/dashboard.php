@@ -14,6 +14,7 @@ if (! defined('ABSPATH')) {
     <div id="cel-settings-notice" class="notice" style="display:none;"></div>
 
     <form id="cel-settings-form">
+        <input type="hidden" name="cel_settings_form" value="1" />
 
         <!-- Title / Meta -->
         <div class="cel-card">
@@ -108,9 +109,29 @@ if (! defined('ABSPATH')) {
                         <?php endforeach; ?>
                     </td>
                 </tr>
+                <tr>
+                    <th><?php esc_html_e('Google News Sitemap', 'celestial-sitemap'); ?></th>
+                    <td>
+                        <label>
+                            <input type="checkbox" name="cel_sitemap_news_enabled" value="1" <?php checked($opts->sitemapNewsEnabled()); ?> />
+                            <?php esc_html_e('Include Google News sitemap (cel-sitemap-news.xml)', 'celestial-sitemap'); ?>
+                        </label>
+                        <p class="description"><?php esc_html_e('Enable only for news publications. Includes posts published within the last 48 hours.', 'celestial-sitemap'); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th><?php esc_html_e('Footer Sitemap Links', 'celestial-sitemap'); ?></th>
+                    <td>
+                        <label>
+                            <input type="checkbox" name="cel_discovery_footer_links" value="1" <?php checked($opts->discoveryFooterLinks()); ?> />
+                            <?php esc_html_e('Output HTML & XML sitemap links in the theme footer on archive/hub pages', 'celestial-sitemap'); ?>
+                        </label>
+                        <p class="description"><?php esc_html_e('Disabled by default to avoid altering theme layouts. Can also be controlled via the cel_discovery_footer_links filter.', 'celestial-sitemap'); ?></p>
+                    </td>
+                </tr>
             </table>
             <p>
-                <a href="<?php echo esc_url(home_url('/sitemap.xml')); ?>" target="_blank" class="button"><?php esc_html_e('View Sitemap', 'celestial-sitemap'); ?></a>
+                <a href="<?php echo esc_url(home_url('/sitemap.xml')); ?>" target="_blank" rel="noopener noreferrer" class="button"><?php esc_html_e('View Sitemap', 'celestial-sitemap'); ?></a>
                 <button type="button" id="cel-flush-sitemap" class="button"><?php esc_html_e('Flush Sitemap Cache', 'celestial-sitemap'); ?></button>
             </p>
 
@@ -178,14 +199,14 @@ if (! defined('ABSPATH')) {
                     <th><label for="cel_verify_google"><?php esc_html_e('Google Search Console', 'celestial-sitemap'); ?></label></th>
                     <td>
                         <input type="text" id="cel_verify_google" name="cel_verify_google" value="<?php echo esc_attr($opts->verificationCode('google')); ?>" class="regular-text" autocomplete="off" spellcheck="false" />
-                        <p class="description"><?php esc_html_e('Output as: &lt;meta name="google-site-verification" content="…" /&gt;', 'celestial-sitemap'); ?></p>
+                        <p class="description"><?php esc_html_e('Output as: <meta name="google-site-verification" content="…" />', 'celestial-sitemap'); ?></p>
                     </td>
                 </tr>
                 <tr>
                     <th><label for="cel_verify_bing"><?php esc_html_e('Bing Webmaster Tools', 'celestial-sitemap'); ?></label></th>
                     <td>
                         <input type="text" id="cel_verify_bing" name="cel_verify_bing" value="<?php echo esc_attr($opts->verificationCode('bing')); ?>" class="regular-text" autocomplete="off" spellcheck="false" />
-                        <p class="description"><?php esc_html_e('Output as: &lt;meta name="msvalidate.01" content="…" /&gt;', 'celestial-sitemap'); ?></p>
+                        <p class="description"><?php esc_html_e('Output as: <meta name="msvalidate.01" content="…" />', 'celestial-sitemap'); ?></p>
                     </td>
                 </tr>
                 <tr>
@@ -210,7 +231,7 @@ if (! defined('ABSPATH')) {
                     <th><label for="cel_verify_pinterest"><?php esc_html_e('Pinterest', 'celestial-sitemap'); ?></label></th>
                     <td>
                         <input type="text" id="cel_verify_pinterest" name="cel_verify_pinterest" value="<?php echo esc_attr($opts->verificationCode('pinterest')); ?>" class="regular-text" autocomplete="off" spellcheck="false" />
-                        <p class="description"><?php esc_html_e('Output as: &lt;meta name="p:domain_verify" content="…" /&gt;', 'celestial-sitemap'); ?></p>
+                        <p class="description"><?php esc_html_e('Output as: <meta name="p:domain_verify" content="…" />', 'celestial-sitemap'); ?></p>
                     </td>
                 </tr>
             </table>
@@ -287,6 +308,28 @@ if (! defined('ABSPATH')) {
                     <td>
                         <input type="text" id="cel_twitter_site" name="cel_twitter_site" value="<?php echo esc_attr($opts->twitterSite()); ?>" class="regular-text" placeholder="@yourhandle" />
                         <p class="description"><?php esc_html_e('Your Twitter/X username. Used in twitter:site meta tag for Twitter Cards.', 'celestial-sitemap'); ?></p>
+                    </td>
+                </tr>
+            </table>
+        </div>
+
+        <!-- 404 Log Limits -->
+        <div class="cel-card">
+            <h2><?php esc_html_e('404 Log Limits', 'celestial-sitemap'); ?></h2>
+            <p class="description"><?php esc_html_e('Controls rate limiting and storage cap for the 404 error log table. Set 0 to disable a limit.', 'celestial-sitemap'); ?></p>
+            <table class="form-table">
+                <tr>
+                    <th><label for="cel_404_rate_limit"><?php esc_html_e('Rate Limit (new URLs / minute)', 'celestial-sitemap'); ?></label></th>
+                    <td>
+                        <input type="number" min="0" step="1" id="cel_404_rate_limit" name="cel_404_rate_limit" value="<?php echo esc_attr((string) $opts->notFoundRateLimit()); ?>" class="small-text" />
+                        <p class="description"><?php esc_html_e('Maximum number of new unique 404 URLs logged per minute (default: 100).', 'celestial-sitemap'); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th><label for="cel_404_max_rows"><?php esc_html_e('Maximum Stored Rows', 'celestial-sitemap'); ?></label></th>
+                    <td>
+                        <input type="number" min="0" step="100" id="cel_404_max_rows" name="cel_404_max_rows" value="<?php echo esc_attr((string) $opts->notFoundMaxRows()); ?>" class="regular-text" />
+                        <p class="description"><?php esc_html_e('Maximum rows retained in the 404 log table before new inserts are skipped (default: 50000).', 'celestial-sitemap'); ?></p>
                     </td>
                 </tr>
             </table>

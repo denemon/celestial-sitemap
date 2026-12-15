@@ -1,0 +1,606 @@
+# Translation template for Celestial Sitemap.
+# Copyright (C) 2026 Ikkido-den
+# This file is distributed under the GPL v2 or later.
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: Celestial Sitemap 3.7.1\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-16 00:00+0900\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+msgid "Celestial Sitemap"
+msgstr ""
+
+msgid "General Settings"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Redirects"
+msgstr ""
+
+msgid "404 Log"
+msgstr ""
+
+msgid "robots.txt"
+msgstr ""
+
+msgid "Done."
+msgstr ""
+
+msgid "Error."
+msgstr ""
+
+msgid "Request failed."
+msgstr ""
+
+msgid "Delete this redirect?"
+msgstr ""
+
+msgid "Clear all 404 entries?"
+msgstr ""
+
+msgid "Unauthorized"
+msgstr ""
+
+msgid "robots.txt content exceeds the maximum size of %d KB."
+msgstr ""
+
+msgid "Your robots.txt does not contain \"Disallow: /wp-admin/\". Search engines may crawl your admin area."
+msgstr ""
+
+msgid "Your robots.txt does not contain a \"User-agent:\" directive. It may not function as expected."
+msgstr ""
+
+msgid "robots.txt settings saved."
+msgstr ""
+
+msgid "SEO Settings"
+msgstr ""
+
+msgid "SEO Title"
+msgstr ""
+
+msgid "Leave empty for auto-generated title"
+msgstr ""
+
+msgid "Recommended: 30-60 characters"
+msgstr ""
+
+msgid "Meta Description"
+msgstr ""
+
+msgid "Leave empty for auto-generated description"
+msgstr ""
+
+msgid "Recommended: 120-155 characters"
+msgstr ""
+
+msgid "Canonical URL"
+msgstr ""
+
+msgid "Leave empty for default"
+msgstr ""
+
+msgid "OG Image URL"
+msgstr ""
+
+msgid "Leave empty to use featured image"
+msgstr ""
+
+msgid "noindex this page"
+msgstr ""
+
+msgid "Tells search engines not to index this page."
+msgstr ""
+
+msgid "Settings saved."
+msgstr ""
+
+msgid "Source and target are required."
+msgstr ""
+
+msgid "Redirect added."
+msgstr ""
+
+msgid "Failed to add redirect."
+msgstr ""
+
+msgid "Redirect not found."
+msgstr ""
+
+msgid "Redirect deleted."
+msgstr ""
+
+msgid "404 entry not found."
+msgstr ""
+
+msgid "404 entry deleted."
+msgstr ""
+
+msgid "Failed to clear the 404 log."
+msgstr ""
+
+msgid "404 log cleared."
+msgstr ""
+
+msgid "Sitemap cache cleared."
+msgstr ""
+
+msgid "Celestial Sitemap: The following SEO plugin(s) are also active: %s. Running multiple SEO plugins simultaneously may cause duplicate meta tags, conflicting canonical URLs, and duplicate structured data. Consider deactivating one to avoid conflicts."
+msgstr ""
+
+msgid "Dismiss"
+msgstr ""
+
+msgid "Recommended: 30-60 characters. Leave empty for auto-generated title."
+msgstr ""
+
+msgid "Recommended: 120-155 characters. Leave empty for auto-generated description."
+msgstr ""
+
+msgid "Leave empty for default."
+msgstr ""
+
+msgid "noindex this term"
+msgstr ""
+
+msgid "Tells search engines not to index this term archive."
+msgstr ""
+
+msgid "Noindex"
+msgstr ""
+
+msgid "Invalid redirect status code."
+msgstr ""
+
+msgid "Source URL cannot be empty or the site root \"/\"."
+msgstr ""
+
+msgid "Invalid regex pattern."
+msgstr ""
+
+msgid "Invalid target URL."
+msgstr ""
+
+msgid "A redirect for this source URL already exists."
+msgstr ""
+
+msgid "Source and target resolve to the same URL."
+msgstr ""
+
+msgid "This redirect would create a loop: the target already redirects back to the source."
+msgstr ""
+
+msgid "Home"
+msgstr ""
+
+msgid "Sitemap links"
+msgstr ""
+
+msgid "HTML Sitemap"
+msgstr ""
+
+msgid "XML Sitemap"
+msgstr ""
+
+msgid "Sitemap Hub"
+msgstr ""
+
+msgid "Primary XML Sitemap"
+msgstr ""
+
+msgid "Recent Updates Sitemap"
+msgstr ""
+
+msgid "This page helps crawlers reach your most important discovery paths without competing for indexation itself."
+msgstr ""
+
+msgid "XML Sitemaps"
+msgstr ""
+
+msgid "Recently Updated Content"
+msgstr ""
+
+msgid "Logged 404 Errors (%d)"
+msgstr ""
+
+msgid "Clear All"
+msgstr ""
+
+msgid "No 404 errors recorded."
+msgstr ""
+
+msgid "URL"
+msgstr ""
+
+msgid "Hits"
+msgstr ""
+
+msgid "Referrer"
+msgstr ""
+
+msgid "User Agent"
+msgstr ""
+
+msgid "Last Seen"
+msgstr ""
+
+msgid "Action"
+msgstr ""
+
+msgid "Redirect"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "Previous"
+msgstr ""
+
+msgid "Page %1$d of %2$d"
+msgstr ""
+
+msgid "Next"
+msgstr ""
+
+msgid "Celestial Sitemap — Settings"
+msgstr ""
+
+msgid "Title & Meta"
+msgstr ""
+
+msgid "Search engine results and browser tabs use these values. Empty fields fall back to WordPress defaults."
+msgstr ""
+
+msgid "Title Separator"
+msgstr ""
+
+msgid "Character inserted between the page title and site name (e.g. \"Page Title | Site Name\")."
+msgstr ""
+
+msgid "Homepage Title"
+msgstr ""
+
+msgid "Custom title tag for the front page. Leave empty to use the default WordPress title."
+msgstr ""
+
+msgid "Homepage Description"
+msgstr ""
+
+msgid "Meta description for the front page. Displayed as a snippet in search results. Recommended: 120-155 characters."
+msgstr ""
+
+msgid "Noindex Rules"
+msgstr ""
+
+msgid "Checked pages will have a \"noindex\" meta tag, telling search engines not to include them in results. Useful for preventing low-value pages from being indexed."
+msgstr ""
+
+msgid "Noindex Archives"
+msgstr ""
+
+msgid "Category & taxonomy archives"
+msgstr ""
+
+msgid "Noindex Tags"
+msgstr ""
+
+msgid "Tag archives"
+msgstr ""
+
+msgid "Noindex Author"
+msgstr ""
+
+msgid "Author archives"
+msgstr ""
+
+msgid "Noindex Date"
+msgstr ""
+
+msgid "Date archives"
+msgstr ""
+
+msgid "Noindex Search"
+msgstr ""
+
+msgid "Search results"
+msgstr ""
+
+msgid "Select which content types to include in the XML sitemap submitted to search engines. News, image, and video sitemaps are generated automatically when qualifying content exists."
+msgstr ""
+
+msgid "Post Types"
+msgstr ""
+
+msgid "Taxonomies"
+msgstr ""
+
+msgid "Google News Sitemap"
+msgstr ""
+
+msgid "Include Google News sitemap (cel-sitemap-news.xml)"
+msgstr ""
+
+msgid "Enable only for news publications. Includes posts published within the last 48 hours."
+msgstr ""
+
+msgid "Footer Sitemap Links"
+msgstr ""
+
+msgid "Output HTML & XML sitemap links in the theme footer on archive/hub pages"
+msgstr ""
+
+msgid "Disabled by default to avoid altering theme layouts. Can also be controlled via the cel_discovery_footer_links filter."
+msgstr ""
+
+msgid "View Sitemap"
+msgstr ""
+
+msgid "Flush Sitemap Cache"
+msgstr ""
+
+msgid "Submit to Search Console"
+msgstr ""
+
+msgid "Copy the URL below and paste it into the \"Add a new sitemap\" field in Google Search Console, Bing Webmaster Tools, or Yandex Webmaster. The URL is also linked automatically from your robots.txt."
+msgstr ""
+
+msgid "Sitemap URL"
+msgstr ""
+
+msgid "Open Google Search Console"
+msgstr ""
+
+msgid "Open Bing Webmaster Tools"
+msgstr ""
+
+msgid "IndexNow"
+msgstr ""
+
+msgid "When a post is published the plugin notifies Bing, Yandex, Naver and Seznam via the IndexNow protocol. The values below are generated automatically; the key file URL is what search engines use to verify ownership."
+msgstr ""
+
+msgid "Site key"
+msgstr ""
+
+msgid "Key file URL"
+msgstr ""
+
+msgid "Search Engine Verification"
+msgstr ""
+
+msgid "Paste the verification code (not the full meta tag) from each webmaster tool. The plugin will output the required meta tag on the home page only. Leave a field empty to disable that provider."
+msgstr ""
+
+msgid "Google Search Console"
+msgstr ""
+
+msgid "Output as: <meta name=\"google-site-verification\" content=\"…\" />"
+msgstr ""
+
+msgid "Bing Webmaster Tools"
+msgstr ""
+
+msgid "Output as: <meta name=\"msvalidate.01\" content=\"…\" />"
+msgstr ""
+
+msgid "Yandex Webmaster"
+msgstr ""
+
+msgid "Baidu Webmaster"
+msgstr ""
+
+msgid "Naver Webmaster"
+msgstr ""
+
+msgid "Pinterest"
+msgstr ""
+
+msgid "Output as: <meta name=\"p:domain_verify\" content=\"…\" />"
+msgstr ""
+
+msgid "Schema / Structured Data"
+msgstr ""
+
+msgid "Outputs JSON-LD structured data that helps search engines understand your site. Enables rich results (rich snippets) in Google Search."
+msgstr ""
+
+msgid "Enable Schema"
+msgstr ""
+
+msgid "Output JSON-LD structured data"
+msgstr ""
+
+msgid "Entity Type"
+msgstr ""
+
+msgid "Organization (company / group)"
+msgstr ""
+
+msgid "Person (individual)"
+msgstr ""
+
+msgid "Choose \"Organization\" for a company or brand site, \"Person\" for a personal blog."
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "Defaults to Site Title"
+msgstr ""
+
+msgid "Name displayed in structured data. Leave empty to use the WordPress site title."
+msgstr ""
+
+msgid "Logo URL"
+msgstr ""
+
+msgid "Organization logo image URL. Leave empty to use the site icon. Not used for \"Person\" type."
+msgstr ""
+
+msgid "Breadcrumbs"
+msgstr ""
+
+msgid "Output BreadcrumbList schema"
+msgstr ""
+
+msgid "Enables breadcrumb navigation display in search results."
+msgstr ""
+
+msgid "Open Graph / Social"
+msgstr ""
+
+msgid "Controls how your pages appear when shared on Facebook, Twitter/X, LINE, and other social platforms."
+msgstr ""
+
+msgid "Enable OGP"
+msgstr ""
+
+msgid "Output Open Graph meta tags"
+msgstr ""
+
+msgid "Default OG Image"
+msgstr ""
+
+msgid "Fallback image used when a post has no featured image. Recommended size: 1200x630px."
+msgstr ""
+
+msgid "Facebook App ID"
+msgstr ""
+
+msgid "Optional"
+msgstr ""
+
+msgid "Optional. Outputs fb:app_id meta tag for Facebook Insights integration."
+msgstr ""
+
+msgid "Twitter/X @handle"
+msgstr ""
+
+msgid "Your Twitter/X username. Used in twitter:site meta tag for Twitter Cards."
+msgstr ""
+
+msgid "404 Log Limits"
+msgstr ""
+
+msgid "Controls rate limiting and storage cap for the 404 error log table. Set 0 to disable a limit."
+msgstr ""
+
+msgid "Rate Limit (new URLs / minute)"
+msgstr ""
+
+msgid "Maximum number of new unique 404 URLs logged per minute (default: 100)."
+msgstr ""
+
+msgid "Maximum Stored Rows"
+msgstr ""
+
+msgid "Maximum rows retained in the 404 log table before new inserts are skipped (default: 50000)."
+msgstr ""
+
+msgid "Save Settings"
+msgstr ""
+
+msgid "Add Redirect"
+msgstr ""
+
+msgid "Source URL (path)"
+msgstr ""
+
+msgid "Target URL"
+msgstr ""
+
+msgid "Match Type"
+msgstr ""
+
+msgid "Exact"
+msgstr ""
+
+msgid "Prefix"
+msgstr ""
+
+msgid "Regex"
+msgstr ""
+
+msgid "Status Code"
+msgstr ""
+
+msgid "301 — Permanent redirect"
+msgstr ""
+
+msgid "302 — Temporary redirect"
+msgstr ""
+
+msgid "307 — Temporary (method preserved)"
+msgstr ""
+
+msgid "308 — Permanent (method preserved)"
+msgstr ""
+
+msgid "Existing Redirects (%d)"
+msgstr ""
+
+msgid "No redirects configured."
+msgstr ""
+
+msgid "Source"
+msgstr ""
+
+msgid "Target"
+msgstr ""
+
+msgid "Code"
+msgstr ""
+
+msgid "Updated"
+msgstr ""
+
+msgid "Celestial Sitemap — robots.txt Editor"
+msgstr ""
+
+msgid "Physical robots.txt detected"
+msgstr ""
+
+msgid "A physical robots.txt file exists at %s. WordPress (and this editor) cannot override a physical file. Delete or rename the file to use this editor."
+msgstr ""
+
+msgid "The following plugins may also modify robots.txt output: %s. This could cause conflicts with your custom content."
+msgstr ""
+
+msgid "Custom robots.txt"
+msgstr ""
+
+msgid "When enabled, this content replaces the WordPress-generated robots.txt. The sitemap URL is automatically appended if not already present."
+msgstr ""
+
+msgid "Enable Custom robots.txt"
+msgstr ""
+
+msgid "Use custom robots.txt content instead of WordPress default"
+msgstr ""
+
+msgid "Content"
+msgstr ""
+
+msgid "Maximum %d KB. One directive per line. The sitemap URL (%s) is appended automatically if not included."
+msgstr ""
+
+msgid "Preview"
+msgstr ""
+
+msgid "View Current robots.txt"
+msgstr ""
+
+msgid "Opens the live robots.txt output in a new tab. Save changes first to see updates."
+msgstr ""
+
+msgid "Save robots.txt Settings"
+msgstr ""
+

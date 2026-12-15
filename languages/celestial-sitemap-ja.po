@@ -3,10 +3,10 @@
 # This file is distributed under the same license as the plugin.
 msgid ""
 msgstr ""
-"Project-Id-Version: Celestial Sitemap 3.6.0\n"
+"Project-Id-Version: Celestial Sitemap 3.7.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-03-11 00:00+0900\n"
-"PO-Revision-Date: 2026-03-11 00:00+0900\n"
+"POT-Creation-Date: 2026-12-16 00:00+0900\n"
+"PO-Revision-Date: 2026-12-16 00:00+0900\n"
 "Last-Translator: \n"
 "Language-Team: Japanese\n"
 "Language: ja\n"
@@ -452,3 +452,194 @@ msgstr "robots.txt に「Disallow: /wp-admin/」が含まれていません。�
 
 msgid "Your robots.txt does not contain a \"User-agent:\" directive. It may not function as expected."
 msgstr "robots.txt に「User-agent:」ディレクティブが含まれていません。正しく機能しない可能性があります。"
+
+# ── Admin JS / Notices / Generic ───────────────────────────────
+
+msgid "Done."
+msgstr "完了しました。"
+
+msgid "Error."
+msgstr "エラーが発生しました。"
+
+msgid "Request failed."
+msgstr "リクエストに失敗しました。"
+
+msgid "Delete this redirect?"
+msgstr "このリダイレクトを削除しますか？"
+
+msgid "Clear all 404 entries?"
+msgstr "すべての 404 ログを削除しますか？"
+
+msgid "Dismiss"
+msgstr "閉じる"
+
+msgid "Leave empty for default."
+msgstr "空欄の場合はデフォルト値が使用されます。"
+
+# ── Redirects & 404 Additions ──────────────────────────────────
+
+msgid "Match Type"
+msgstr "一致方式"
+
+msgid "Exact"
+msgstr "完全一致"
+
+msgid "Prefix"
+msgstr "前方一致"
+
+msgid "Regex"
+msgstr "正規表現"
+
+msgid "Redirect not found."
+msgstr "リダイレクトが見つかりません。"
+
+msgid "Redirect deleted."
+msgstr "リダイレクトを削除しました。"
+
+msgid "Invalid redirect status code."
+msgstr "リダイレクトのステータスコードが無効です。"
+
+msgid "Source URL cannot be empty or the site root \"/\"."
+msgstr "リダイレクト元 URL に空文字やサイトルート「/」は指定できません。"
+
+msgid "Invalid target URL."
+msgstr "リダイレクト先 URL が無効です。"
+
+msgid "404 entry not found."
+msgstr "404 エントリが見つかりません。"
+
+msgid "404 entry deleted."
+msgstr "404 エントリを削除しました。"
+
+msgid "Failed to clear the 404 log."
+msgstr "404 ログのクリアに失敗しました。"
+
+msgid "User Agent"
+msgstr "ユーザーエージェント"
+
+msgid "Redirect"
+msgstr "リダイレクト作成"
+
+msgid "404 Log Limits"
+msgstr "404 ログの上限設定"
+
+msgid "Controls rate limiting and storage cap for the 404 error log table. Set 0 to disable a limit."
+msgstr "404 エラーログテーブルのレート制限と保存件数上限を設定します。0 を指定すると制限を無効にします。"
+
+msgid "Rate Limit (new URLs / minute)"
+msgstr "レート制限（新規 URL / 分）"
+
+msgid "Maximum number of new unique 404 URLs logged per minute (default: 100)."
+msgstr "1分あたりに新規記録する固有 404 URL の最大件数（デフォルト: 100）。"
+
+msgid "Maximum Stored Rows"
+msgstr "最大保存行数"
+
+msgid "Maximum rows retained in the 404 log table before new inserts are skipped (default: 50000)."
+msgstr "新規登録をスキップするまでの 404 ログ最大保持行数（デフォルト: 50000）。"
+
+# ── Sitemap Options / Hub / Search Console / IndexNow ──────────
+
+msgid "Google News Sitemap"
+msgstr "Google ニュースサイトマップ"
+
+msgid "Include Google News sitemap (cel-sitemap-news.xml)"
+msgstr "Google ニュースサイトマップ（cel-sitemap-news.xml）を含める"
+
+msgid "Enable only for news publications. Includes posts published within the last 48 hours."
+msgstr "ニュースサイトの場合のみ有効にしてください。直近48時間以内に公開された投稿を含めます。"
+
+msgid "Footer Sitemap Links"
+msgstr "フッターサイトマップリンク"
+
+msgid "Output HTML & XML sitemap links in the theme footer on archive/hub pages"
+msgstr "アーカイブ・ハブページのテーマフッターに HTML / XML サイトマップリンクを出力する"
+
+msgid "Disabled by default to avoid altering theme layouts. Can also be controlled via the cel_discovery_footer_links filter."
+msgstr "テーマのレイアウトを変更しないようデフォルトでは無効です。cel_discovery_footer_links フィルターでも制御できます。"
+
+msgid "Submit to Search Console"
+msgstr "Search Console への送信"
+
+msgid "Copy the URL below and paste it into the \"Add a new sitemap\" field in Google Search Console, Bing Webmaster Tools, or Yandex Webmaster. The URL is also linked automatically from your robots.txt."
+msgstr "以下の URL をコピーして、Google Search Console・Bing Webmaster Tools・Yandex Webmaster の「新しいサイトマップの追加」欄に貼り付けてください。この URL は robots.txt にも自動で記載されます。"
+
+msgid "Sitemap URL"
+msgstr "サイトマップ URL"
+
+msgid "Open Google Search Console"
+msgstr "Google Search Console を開く"
+
+msgid "Open Bing Webmaster Tools"
+msgstr "Bing Webmaster Tools を開く"
+
+msgid "IndexNow"
+msgstr "IndexNow"
+
+msgid "When a post is published the plugin notifies Bing, Yandex, Naver and Seznam via the IndexNow protocol. The values below are generated automatically; the key file URL is what search engines use to verify ownership."
+msgstr "投稿の公開時に IndexNow プロトコルで Bing・Yandex・Naver・Seznam へ自動通知します。以下の値は自動生成され、検索エンジンは鍵ファイル URL で所有権を検証します。"
+
+msgid "Site key"
+msgstr "サイト鍵"
+
+msgid "Key file URL"
+msgstr "鍵ファイル URL"
+
+msgid "Sitemap links"
+msgstr "サイトマップリンク"
+
+msgid "HTML Sitemap"
+msgstr "HTML サイトマップ"
+
+msgid "Sitemap Hub"
+msgstr "サイトマップハブ"
+
+msgid "Primary XML Sitemap"
+msgstr "メイン XML サイトマップ"
+
+msgid "Recent Updates Sitemap"
+msgstr "最新更新サイトマップ"
+
+msgid "This page helps crawlers reach your most important discovery paths without competing for indexation itself."
+msgstr "このページは自身のインデックスを競合させることなく、クローラーが重要なページへ到達するのを支援します。"
+
+msgid "XML Sitemaps"
+msgstr "XML サイトマップ一覧"
+
+msgid "Recently Updated Content"
+msgstr "最近更新されたコンテンツ"
+
+# ── Search Engine Verification ─────────────────────────────────
+
+msgid "Search Engine Verification"
+msgstr "検索エンジン所有権の確認"
+
+msgid "Paste the verification code (not the full meta tag) from each webmaster tool. The plugin will output the required meta tag on the home page only. Leave a field empty to disable that provider."
+msgstr "各ウェブマスターツールの確認コード（meta タグ全体ではなく content の値のみ）を貼り付けてください。トップページのみに必要な meta タグを出力します。空欄にすると無効になります。"
+
+msgid "Google Search Console"
+msgstr "Google Search Console"
+
+msgid "Output as: <meta name=\"google-site-verification\" content=\"…\" />"
+msgstr "出力例: <meta name=\"google-site-verification\" content=\"…\" />"
+
+msgid "Bing Webmaster Tools"
+msgstr "Bing Webmaster Tools"
+
+msgid "Output as: <meta name=\"msvalidate.01\" content=\"…\" />"
+msgstr "出力例: <meta name=\"msvalidate.01\" content=\"…\" />"
+
+msgid "Yandex Webmaster"
+msgstr "Yandex Webmaster"
+
+msgid "Baidu Webmaster"
+msgstr "Baidu Webmaster"
+
+msgid "Naver Webmaster"
+msgstr "Naver Webmaster"
+
+msgid "Pinterest"
+msgstr "Pinterest"
+
+msgid "Output as: <meta name=\"p:domain_verify\" content=\"…\" />"
+msgstr "出力例: <meta name=\"p:domain_verify\" content=\"…\" />"

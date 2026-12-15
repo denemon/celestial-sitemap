@@ -16,7 +16,7 @@ final class ConflictDetectorTest extends CelestialSitemap_TestCase
         $this->assertSame([], $this->invokePrivateMethod($detector, 'detectConflicts'));
     }
 
-    public function test_detects_google_site_kit_when_version_constant_is_defined(): void
+    public function test_does_not_flag_google_site_kit(): void
     {
         if (! defined('GOOGLESITEKIT_VERSION')) {
             define('GOOGLESITEKIT_VERSION', '1.140.0');
@@ -25,7 +25,36 @@ final class ConflictDetectorTest extends CelestialSitemap_TestCase
         $detector = new ConflictDetector();
         $detected = $this->invokePrivateMethod($detector, 'detectConflicts');
 
-        // Site Kit は canonical / robots を独自に出力するため、管理画面で警告する必要がある。
-        $this->assertContains('Google Site Kit', $detected);
+        // Google Site Kit does not emit competing canonical/robots tags and must not trigger warnings.
+        $this->assertNotContains('Google Site Kit', $detected);
+    }
+
+    public function test_notice_can_be_dismissed_per_user_via_nonce(): void
+    {
+        if (! defined('WPSEO_VERSION')) {
+            define('WPSEO_VERSION', '23.0');
+        }
+
+        $detector = new ConflictDetector();
+        $detected = $this->invokePrivateMethod($detector, 'detectConflicts');
+        $this->assertContains('Yoast SEO', $detected);
+
+        ob_start();
+        $detector->maybeShowNotice();
+        $initialHtml = (string) ob_get_clean();
+        $this->assertStringContainsString('Yoast SEO', $initialHtml);
+        $this->assertStringContainsString('is-dismissible', $initialHtml);
+
+        $hash = md5(implode('|', $detected));
+        $_GET = [
+            'cel_dismiss_conflicts' => $hash,
+            '_wpnonce'              => 'nonce-cel_dismiss_conflicts',
+        ];
+        $detector->handleDismiss();
+
+        ob_start();
+        $detector->maybeShowNotice();
+        $afterDismiss = (string) ob_get_clean();
+        $this->assertSame('', $afterDismiss);
     }
 }

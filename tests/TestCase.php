@@ -70,6 +70,7 @@ abstract class CelestialSitemap_TestCase extends WP_UnitTestCase
         $wpdb->query("DELETE FROM {$wpdb->prefix}cel_404_log");
 
         delete_transient('cel_404_rate_count');
+        delete_transient('cel_404_rate_window');
         delete_transient('cel_404_row_count');
         delete_transient('cel_redirect_compiled');
 
@@ -77,6 +78,9 @@ abstract class CelestialSitemap_TestCase extends WP_UnitTestCase
         $this->clearScheduledHook('cel_pregenerate_sitemaps');
         $this->removePluginCacheDirectory();
 
+        if (class_exists('CelestialSitemapFakeWpQuery')) {
+            $GLOBALS['wp_query'] = new CelestialSitemapFakeWpQuery();
+        }
         $GLOBALS['cel_wp_enqueued_styles'] = [];
         $GLOBALS['cel_wp_enqueued_scripts'] = [];
         $GLOBALS['cel_wp_localized_scripts'] = [];
@@ -86,6 +90,21 @@ abstract class CelestialSitemap_TestCase extends WP_UnitTestCase
         $GLOBALS['cel_test_posts'] = [];
         $GLOBALS['cel_test_post_meta'] = [];
         $GLOBALS['cel_test_taxonomies'] = [];
+        $GLOBALS['cel_test_post_type_objects'] = [];
+        $GLOBALS['cel_test_menu_prefixes'] = [];
+        $GLOBALS['cel_test_translations'] = [];
+        $GLOBALS['cel_test_multisite'] = false;
+        $GLOBALS['cel_test_site_ids'] = [1];
+        $GLOBALS['cel_test_current_blog_id'] = 1;
+        $GLOBALS['cel_test_blog_stack'] = [];
+        $GLOBALS['cel_test_switched_blogs'] = [];
+        $GLOBALS['cel_test_environment_type'] = 'production';
+        $GLOBALS['cel_test_author_meta'] = [];
+        $GLOBALS['cel_test_user_meta'] = [];
+        $GLOBALS['cel_test_current_user_id'] = 1;
+        $GLOBALS['cel_test_term_ancestors'] = [];
+        $GLOBALS['cel_wp_filters'] = [];
+        $_GET = [];
         $GLOBALS['cel_test_user_caps'] = [];
         $GLOBALS['cel_test_conditionals'] = [];
         $GLOBALS['cel_test_query_vars'] = [];

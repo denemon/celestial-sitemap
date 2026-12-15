@@ -126,4 +126,54 @@ final class RedirectManagerTest extends CelestialSitemap_TestCase
         $this->assertSame('https://example.org/items/42/', $regex['target_url']);
         $this->assertSame(307, $regex['status_code']);
     }
+
+    public function test_add_allows_external_redirect_with_same_path(): void
+    {
+        $this->assertTrue(
+            RedirectManager::add('/about/', 'https://other-domain.example.net/about/', 301, 'exact')
+        );
+
+        $match = $this->invokePrivateMethod($this->manager, 'findRedirect', ['/about/']);
+        $this->assertSame('https://other-domain.example.net/about/', $match['target_url']);
+    }
+
+    public function test_add_and_match_support_percent_encoded_japanese_urls(): void
+    {
+        $encoded = '/%E6%97%A5%E6%9C%AC%E8%AA%9E/';
+        $this->assertTrue(
+            RedirectManager::add($encoded, 'https://example.org/ja/', 301, 'exact')
+        );
+
+        $rows = RedirectManager::getAll();
+        $this->assertSame('/日本語/', $rows[0]->source_url);
+
+        $normalised = $this->invokePrivateMethod($this->manager, 'normalise', [$encoded]);
+        $match      = $this->invokePrivateMethod($this->manager, 'findRedirect', [$normalised]);
+        $this->assertSame('https://example.org/ja/', $match['target_url']);
+    }
+
+    public function test_regex_rules_preserve_pre_escaped_hash_delimiters(): void
+    {
+        $this->assertTrue(
+            RedirectManager::add('^/item/\#?(\d+)/$', 'https://example.org/items/$1/', 301, 'regex')
+        );
+
+        $match = $this->invokePrivateMethod($this->manager, 'findRedirect', ['/item/#42/']);
+        $this->assertSame('https://example.org/items/42/', $match['target_url']);
+    }
+
+    public function test_add_rejects_root_path_and_invalid_status_codes(): void
+    {
+        foreach (['exact', 'prefix'] as $matchType) {
+            try {
+                RedirectManager::add('/', 'https://example.org/home/', 301, $matchType);
+                $this->fail("Expected root path '/' to be rejected for {$matchType}.");
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        RedirectManager::add('/bad-code', 'https://example.org/target/', 200, 'exact');
+    }
 }

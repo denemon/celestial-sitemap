@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CelestialSitemap\Schema;
 
 use CelestialSitemap\Core\Options;
+use CelestialSitemap\SEO\CanonicalManager;
 
 if (! defined('ABSPATH')) {
     exit;
@@ -36,10 +37,12 @@ if (! defined('ABSPATH')) {
 final class SchemaManager
 {
     private Options $opts;
+    private ?CanonicalManager $canonical;
 
-    public function __construct(Options $opts)
+    public function __construct(Options $opts, ?CanonicalManager $canonical = null)
     {
-        $this->opts = $opts;
+        $this->opts      = $opts;
+        $this->canonical = $canonical;
     }
 
     /**
@@ -77,10 +80,21 @@ final class SchemaManager
             return '';
         }
 
+        $flags = JSON_UNESCAPED_SLASHES
+            | JSON_UNESCAPED_UNICODE
+            | JSON_HEX_TAG
+            | JSON_HEX_AMP
+            | JSON_HEX_APOS
+            | JSON_HEX_QUOT;
+
         $html = '';
         foreach ($schemas as $schema) {
+            $encoded = wp_json_encode($schema, $flags);
+            if ($encoded === false) {
+                continue;
+            }
             $html .= '<script type="application/ld+json">';
-            $html .= wp_json_encode($schema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $html .= $encoded;
             $html .= "</script>\n";
         }
 
@@ -177,7 +191,7 @@ final class SchemaManager
             'dateModified'  => get_the_modified_date('c', $post),
             'mainEntityOfPage' => [
                 '@type' => 'WebPage',
-                '@id'   => get_permalink($post),
+                '@id'   => $this->resolvePostCanonicalUrl((int) $post->ID),
             ],
             'author'        => [
                 '@type' => 'Person',
@@ -200,17 +214,23 @@ final class SchemaManager
             }
         }
 
+        $isPasswordProtected = post_password_required($post);
+
         $desc = (string) get_post_meta($post->ID, '_cel_description', true);
-        if ($desc === '') {
-            $desc = has_excerpt($post) ? get_the_excerpt($post) : wp_trim_words(wp_strip_all_tags($post->post_content), 30);
+        if ($desc === '' && ! $isPasswordProtected) {
+            $desc = has_excerpt($post)
+                ? wp_strip_all_tags(strip_shortcodes((string) get_the_excerpt($post)))
+                : wp_trim_words(wp_strip_all_tags(strip_shortcodes((string) $post->post_content)), 30);
         }
         if ($desc !== '') {
             $schema['description'] = $desc;
         }
 
-        $wordCount = $this->countWords(wp_strip_all_tags($post->post_content));
-        if ($wordCount > 0) {
-            $schema['wordCount'] = $wordCount;
+        if (! $isPasswordProtected) {
+            $wordCount = $this->countWords(wp_strip_all_tags(strip_shortcodes((string) $post->post_content)));
+            if ($wordCount > 0) {
+                $schema['wordCount'] = $wordCount;
+            }
         }
 
         /** @var array $schema Filtered Article schema. */
@@ -232,14 +252,18 @@ final class SchemaManager
             '@context'      => 'https://schema.org',
             '@type'         => $type,
             'name'          => get_the_title($post),
-            'url'           => get_permalink($post),
+            'url'           => $this->resolvePostCanonicalUrl((int) $post->ID),
             'datePublished' => get_the_date('c', $post),
             'dateModified'  => get_the_modified_date('c', $post),
         ];
 
+        $isPasswordProtected = post_password_required($post);
+
         $desc = (string) get_post_meta($post->ID, '_cel_description', true);
-        if ($desc === '' && $post->post_type !== 'page') {
-            $desc = has_excerpt($post) ? get_the_excerpt($post) : wp_trim_words(wp_strip_all_tags($post->post_content), 30);
+        if ($desc === '' && $post->post_type !== 'page' && ! $isPasswordProtected) {
+            $desc = has_excerpt($post)
+                ? wp_strip_all_tags(strip_shortcodes((string) get_the_excerpt($post)))
+                : wp_trim_words(wp_strip_all_tags(strip_shortcodes((string) $post->post_content)), 30);
         }
         if ($desc !== '') {
             $schema['description'] = $desc;
@@ -300,7 +324,13 @@ final class SchemaManager
             if ($post->post_type === 'post') {
                 $cats = get_the_category($post->ID);
                 if (! empty($cats)) {
-                    usort($cats, static fn($a, $b) => $b->parent <=> $a->parent);
+                    // Prefer the deepest category so the breadcrumb reflects the
+                    // most specific hierarchy rather than an arbitrary parent ID.
+                    usort($cats, static function ($a, $b): int {
+                        $depthA = count(get_ancestors((int) $a->term_id, 'category'));
+                        $depthB = count(get_ancestors((int) $b->term_id, 'category'));
+                        return $depthB <=> $depthA;
+                    });
                     $cat = $cats[0];
 
                     $ancestors = get_ancestors($cat->term_id, 'category');
@@ -308,8 +338,8 @@ final class SchemaManager
                     foreach ($ancestors as $ancestorId) {
                         $ancestor = get_term($ancestorId, 'category');
                         if ($ancestor && ! is_wp_error($ancestor)) {
-                            $link = get_term_link($ancestor);
-                            if (! is_wp_error($link)) {
+                            $link = $this->resolveTermCanonicalUrl($ancestor);
+                            if ($link !== '') {
                                 $items[] = [
                                     '@type'    => 'ListItem',
                                     'position' => $pos++,
@@ -320,23 +350,26 @@ final class SchemaManager
                         }
                     }
 
-                    $items[] = [
-                        '@type'    => 'ListItem',
-                        'position' => $pos++,
-                        'name'     => $cat->name,
-                        'item'     => get_category_link($cat->term_id),
-                    ];
+                    $catLink = $this->resolveTermCanonicalUrl($cat);
+                    if ($catLink !== '') {
+                        $items[] = [
+                            '@type'    => 'ListItem',
+                            'position' => $pos++,
+                            'name'     => $cat->name,
+                            'item'     => $catLink,
+                        ];
+                    }
                 }
             }
 
-            if ($post->post_type === 'page' && $post->post_parent) {
+            if (! empty($post->post_parent)) {
                 $ancestors = array_reverse(get_post_ancestors($post->ID));
                 foreach ($ancestors as $ancestorId) {
                     $items[] = [
                         '@type'    => 'ListItem',
                         'position' => $pos++,
                         'name'     => get_the_title($ancestorId),
-                        'item'     => get_permalink($ancestorId),
+                        'item'     => $this->resolvePostCanonicalUrl((int) $ancestorId),
                     ];
                 }
             }
@@ -345,15 +378,34 @@ final class SchemaManager
                 '@type'    => 'ListItem',
                 'position' => $pos,
                 'name'     => get_the_title($post),
-                'item'     => get_permalink($post),
+                'item'     => $this->resolvePostCanonicalUrl((int) $post->ID),
             ];
         }
 
         if (is_category() || is_tag() || is_tax()) {
             $term = get_queried_object();
             if ($term instanceof \WP_Term) {
-                $link = get_term_link($term);
-                if (! is_wp_error($link)) {
+                $taxonomy = (string) ($term->taxonomy ?? '');
+                if ($taxonomy !== '' && function_exists('get_ancestors') && function_exists('get_term')) {
+                    $ancestors = array_reverse(get_ancestors((int) $term->term_id, $taxonomy));
+                    foreach ($ancestors as $ancestorId) {
+                        $ancestor = get_term($ancestorId, $taxonomy);
+                        if ($ancestor && ! is_wp_error($ancestor)) {
+                            $ancestorLink = $this->resolveTermCanonicalUrl($ancestor);
+                            if ($ancestorLink !== '') {
+                                $items[] = [
+                                    '@type'    => 'ListItem',
+                                    'position' => $pos++,
+                                    'name'     => $ancestor->name,
+                                    'item'     => $ancestorLink,
+                                ];
+                            }
+                        }
+                    }
+                }
+
+                $link = $this->resolveTermCanonicalUrl($term);
+                if ($link !== '') {
                     $items[] = [
                         '@type'    => 'ListItem',
                         'position' => $pos,
@@ -376,6 +428,90 @@ final class SchemaManager
 
         /** @var array $schema Filtered BreadcrumbList schema. */
         return (array) apply_filters('cel_schema_breadcrumbs', $schema);
+    }
+
+    /**
+     * Resolve the canonical URL for a post, matching CanonicalManager's
+     * per-post override semantics without applying request-level filters.
+     */
+    private function resolvePostCanonicalUrl(int $postId): string
+    {
+        // Reuse CanonicalManager's cached request canonical to avoid running
+        // `cel_canonical_url` filters twice on the same request.
+        if ($this->canonical !== null && is_singular() && (int) get_the_ID() === $postId) {
+            $resolved = $this->canonical->resolve();
+            if ($resolved !== '') {
+                return $resolved;
+            }
+        }
+
+        $url = '';
+
+        $custom = trim((string) get_post_meta($postId, '_cel_canonical', true));
+        if ($custom !== '') {
+            $url = $custom;
+        } else {
+            $canonical = (string) wp_get_canonical_url($postId);
+            if ($canonical !== '') {
+                $url = $canonical;
+            } else {
+                $permalink = get_permalink($postId);
+                $url = $permalink ? (string) $permalink : '';
+            }
+        }
+
+        if ($this->canonical === null && $url !== '' && is_singular() && (int) get_the_ID() === $postId) {
+            /** @var string $url Filtered canonical URL for the current request. */
+            $url = (string) apply_filters('cel_canonical_url', $url);
+        }
+
+        return $url;
+    }
+
+    /**
+     * Resolve the canonical URL for a term, matching CanonicalManager.
+     *
+     * @param object $term WP_Term-compatible term object.
+     */
+    private function resolveTermCanonicalUrl(object $term): string
+    {
+        $termId = (int) ($term->term_id ?? 0);
+
+        if ($this->canonical !== null && (is_category() || is_tag() || is_tax())) {
+            $queried = get_queried_object();
+            if (is_object($queried) && (int) ($queried->term_id ?? 0) === $termId) {
+                $resolved = $this->canonical->resolve();
+                if ($resolved !== '') {
+                    return $resolved;
+                }
+            }
+        }
+
+        $url = '';
+
+        if ($termId > 0) {
+            $custom = trim((string) get_term_meta($termId, '_cel_canonical', true));
+            if ($custom !== '') {
+                $url = $custom;
+            }
+        }
+
+        if ($url === '') {
+            $link = get_term_link($term);
+            if (! is_wp_error($link) && $link) {
+                $url = (string) $link;
+            }
+        }
+
+        if ($this->canonical === null && $url !== '' && (is_category() || is_tag() || is_tax())) {
+            $queried = get_queried_object();
+            if (is_object($queried) && (int) ($queried->term_id ?? 0) === $termId) {
+                /** @var string $url Filtered canonical URL for the current request. */
+                $url = (string) apply_filters('cel_canonical_url', $url);
+            }
+        }
+
+        return $url;
     }
 
     // ── Word Count (CJK-safe) ───────────────────────────────────────

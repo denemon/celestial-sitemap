@@ -139,7 +139,7 @@ final class HeadManager
             }
             $custom = (string) get_post_meta($id, '_cel_title', true);
             if ($custom !== '') {
-                return $custom;
+                return (string) apply_filters('cel_head_title', $custom);
             }
         }
         return $title;
@@ -147,11 +147,19 @@ final class HeadManager
 
     public function filterTitleParts(array $parts): array
     {
-        if (is_front_page() || is_home()) {
+        if ($this->isSiteFrontPage()) {
             $custom = $this->opts->homepageTitle();
             if ($custom !== '') {
                 $parts['title'] = $custom;
                 unset($parts['tagline']);
+            }
+        } elseif (is_home()) {
+            $postsPageId = (int) get_option('page_for_posts', 0);
+            if ($postsPageId > 0) {
+                $custom = (string) get_post_meta($postsPageId, '_cel_title', true);
+                if ($custom !== '') {
+                    $parts['title'] = $custom;
+                }
             }
         }
 
@@ -182,8 +190,26 @@ final class HeadManager
 
     public function filterSeparator(string $sep): string
     {
-        $custom = $this->opts->titleSeparator();
-        return $custom !== '' ? " {$custom} " : $sep;
+        // WordPress core already pads the separator with spaces in wp_get_document_title().
+        $custom = trim($this->opts->titleSeparator());
+        return $custom !== '' ? $custom : $sep;
+    }
+
+    /**
+     * Determine whether the current view is the site's front page.
+     *
+     * Avoids misclassifying a dedicated static posts page (e.g. /blog/) where
+     * is_home() is true while is_front_page() is false.
+     */
+    private function isSiteFrontPage(): bool
+    {
+        if (is_front_page()) {
+            return true;
+        }
+
+        return is_home()
+            && (int) get_option('page_for_posts', 0) === 0
+            && (string) get_option('show_on_front', 'posts') !== 'page';
     }
 
     // ── Robots directives (via wp_robots filter) ─────────────────────
@@ -220,7 +246,7 @@ final class HeadManager
 
     private function buildVerificationTags(): string
     {
-        if (! (is_front_page() || is_home())) {
+        if (! $this->isSiteFrontPage()) {
             return '';
         }
 
@@ -245,7 +271,7 @@ final class HeadManager
      */
     private function buildFeedLink(): string
     {
-        if (! (is_front_page() || is_home())) {
+        if (! $this->isSiteFrontPage()) {
             return '';
         }
         if (has_action('wp_head', 'feed_links') !== false) {
@@ -292,12 +318,17 @@ final class HeadManager
                 $text = wp_strip_all_tags(strip_shortcodes($text));
                 $desc = $this->truncateDescription($text);
             }
-        } elseif (is_front_page() || is_home()) {
+        } elseif ($this->isSiteFrontPage()) {
             $custom = $this->opts->homepageDesc();
             if ($custom !== '') {
                 $desc = $custom;
             } else {
                 $desc = (string) get_bloginfo('description');
+            }
+        } elseif (is_home()) {
+            $postsPageId = (int) get_option('page_for_posts', 0);
+            if ($postsPageId > 0) {
+                $desc = (string) get_post_meta($postsPageId, '_cel_description', true);
             }
         } elseif (is_category() || is_tag() || is_tax()) {
             $term = get_queried_object();
@@ -306,15 +337,19 @@ final class HeadManager
                 if ($custom !== '') {
                     $desc = $custom;
                 } elseif ($term->description !== '') {
-                    $desc = $this->truncateDescription($term->description);
+                    $desc = $this->truncateDescription(
+                        wp_strip_all_tags(strip_shortcodes((string) $term->description))
+                    );
                 }
             }
         } elseif (is_author()) {
             $author = get_queried_object();
             if ($author instanceof \WP_User) {
-                $bio = get_the_author_meta('description', $author->ID);
+                $bio = (string) get_the_author_meta('description', $author->ID);
                 if ($bio !== '') {
-                    $desc = $this->truncateDescription($bio);
+                    $desc = $this->truncateDescription(
+                        wp_strip_all_tags(strip_shortcodes($bio))
+                    );
                 }
             }
         }
@@ -351,17 +386,23 @@ final class HeadManager
             return [];
         }
 
+        // Do not emit OGP with a bogus homepage og:url on 404 or search pages.
+        if (is_404() || is_search()) {
+            return [];
+        }
+
         $canonicalUrl = $this->canonical->resolve();
 
         $og = [];
-        $og['og:locale']    = get_locale();
+        $og['og:locale']    = $this->normalizeOgpLocale((string) get_locale());
         $og['og:site_name'] = get_bloginfo('name');
 
         if (is_singular()) {
+            $post           = get_post();
             $isArticle      = is_singular('post');
             $og['og:type']  = $isArticle ? 'article' : 'website';
             $og['og:title'] = wp_get_document_title();
-            $og['og:url']   = $canonicalUrl !== '' ? $canonicalUrl : (string) get_permalink();
+            $og['og:url']   = $canonicalUrl !== '' ? $canonicalUrl : (string) get_permalink($post);
 
             $desc = $this->resolveDescription();
             if ($desc !== '') {
@@ -370,12 +411,13 @@ final class HeadManager
 
             $imageUrl = $this->resolveOgImage((int) get_the_ID());
             if ($imageUrl !== '') {
-                $og['og:image'] = $imageUrl;
+                $og['og:image']      = $imageUrl;
+                $og['twitter:image'] = $imageUrl;
             }
 
             if ($isArticle) {
-                $og['article:published_time'] = get_the_date('c');
-                $og['article:modified_time']  = get_the_modified_date('c');
+                $og['article:published_time'] = get_the_date('c', $post);
+                $og['article:modified_time']  = get_the_modified_date('c', $post);
             }
 
             $og['twitter:card']  = ($imageUrl !== '') ? 'summary_large_image' : 'summary';
@@ -395,10 +437,11 @@ final class HeadManager
 
             $defaultImage = $this->opts->ogpDefaultImage();
             if ($defaultImage !== '') {
-                $og['og:image'] = $defaultImage;
+                $og['og:image']      = $defaultImage;
+                $og['twitter:image'] = $defaultImage;
             }
 
-            $og['twitter:card']  = 'summary';
+            $og['twitter:card']  = ($defaultImage !== '') ? 'summary_large_image' : 'summary';
             $og['twitter:title'] = $og['og:title'];
             if (isset($og['og:description'])) {
                 $og['twitter:description'] = $og['og:description'];
@@ -421,6 +464,61 @@ final class HeadManager
         }
 
         return (array) apply_filters('cel_head_ogp', $og);
+    }
+
+    /**
+     * OGP expects language_TERRITORY (e.g. ja_JP). WordPress sometimes returns
+     * a bare language code (e.g. "ja"), so map common ones to their default
+     * territory.
+     */
+    private function normalizeOgpLocale(string $locale): string
+    {
+        $locale = str_replace('-', '_', trim($locale));
+        if ($locale === '' || str_contains($locale, '_')) {
+            return $locale;
+        }
+
+        $map = [
+            'ja' => 'ja_JP',
+            'en' => 'en_US',
+            'zh' => 'zh_CN',
+            'ko' => 'ko_KR',
+            'de' => 'de_DE',
+            'fr' => 'fr_FR',
+            'es' => 'es_ES',
+            'it' => 'it_IT',
+            'pt' => 'pt_BR',
+            'ru' => 'ru_RU',
+            'nl' => 'nl_NL',
+            'sv' => 'sv_SE',
+            'da' => 'da_DK',
+            'fi' => 'fi_FI',
+            'nb' => 'nb_NO',
+            'pl' => 'pl_PL',
+            'tr' => 'tr_TR',
+            'cs' => 'cs_CZ',
+            'hu' => 'hu_HU',
+            'ro' => 'ro_RO',
+            'el' => 'el_GR',
+            'he' => 'he_IL',
+            'ar' => 'ar_SA',
+            'hi' => 'hi_IN',
+            'th' => 'th_TH',
+            'vi' => 'vi_VN',
+            'id' => 'id_ID',
+            'uk' => 'uk_UA',
+            'bg' => 'bg_BG',
+            'sk' => 'sk_SK',
+            'hr' => 'hr_HR',
+            'sr' => 'sr_RS',
+            'ca' => 'ca_ES',
+            'et' => 'et_EE',
+            'lv' => 'lv_LV',
+            'lt' => 'lt_LT',
+            'sl' => 'sl_SI',
+        ];
+
+        return $map[strtolower($locale)] ?? $locale;
     }
 
     private function resolveOgImage(int $postId): string

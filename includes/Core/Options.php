@@ -20,12 +20,23 @@ if (! defined('ABSPATH')) {
 final class Options
 {
     /**
-     * In-memory cache of all cel_* options, keyed by option name.
-     * Populated lazily on first access via loadAll().
+     * In-memory cache of loaded cel_* options, keyed by option name.
      *
      * @var array<string, mixed>|null
      */
     private ?array $cache = null;
+
+    /**
+     * Keys confirmed absent from DB during this request (avoids repeated lookups).
+     *
+     * @var array<string, bool>
+     */
+    private array $missingKeys = [];
+
+    /**
+     * Whether a full DB scan of cel_* options has already been performed.
+     */
+    private bool $allLoaded = false;
 
     /**
      * Options that are allowed to be set via the generic setter.
@@ -43,6 +54,8 @@ final class Options
         'cel_noindex_search',
         'cel_sitemap_post_types',
         'cel_sitemap_taxonomies',
+        'cel_sitemap_news_enabled',
+        'cel_discovery_footer_links',
         'cel_schema_org',
         'cel_schema_org_type',
         'cel_schema_org_name',
@@ -55,6 +68,8 @@ final class Options
         'cel_twitter_site',
         'cel_robots_txt_enabled',
         'cel_robots_txt_content',
+        'cel_404_rate_limit',
+        'cel_404_max_rows',
         'cel_verify_google',
         'cel_verify_bing',
         'cel_verify_yandex',
@@ -77,10 +92,12 @@ final class Options
         'pinterest',
     ];
 
-    // ── Bulk loader ─────────────────────────────────────────────────
+    // ── Bulk / autoload cache loader ────────────────────────────────
 
     /**
-     * Load all cel_* options in a single query and cache them.
+     * Populate the in-memory cache from WordPress's already-loaded alloptions
+     * cache (zero DB queries on frontend requests). Falls back to a single
+     * prepared LIKE query when wp_load_alloptions() is unavailable.
      */
     private function loadAll(): void
     {
@@ -88,19 +105,38 @@ final class Options
             return;
         }
 
+        $this->cache = [];
+
+        if (function_exists('wp_load_alloptions')) {
+            $allOptions = wp_load_alloptions();
+            if (is_array($allOptions)) {
+                foreach ($allOptions as $name => $value) {
+                    if (is_string($name) && str_starts_with($name, 'cel_')) {
+                        $this->cache[$name] = maybe_unserialize($value);
+                    }
+                }
+                return;
+            }
+        }
+
         global $wpdb;
 
+        $like = $wpdb->esc_like('cel_') . '%';
+
         $rows = $wpdb->get_results(
-            "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE 'cel\_%'",
+            $wpdb->prepare(
+                "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                $like
+            ),
             ARRAY_A
         );
 
-        $this->cache = [];
         if (is_array($rows)) {
             foreach ($rows as $row) {
                 $this->cache[$row['option_name']] = maybe_unserialize($row['option_value']);
             }
         }
+        $this->allLoaded = true;
     }
 
     /**
@@ -109,7 +145,25 @@ final class Options
     private function get(string $key, mixed $default = ''): mixed
     {
         $this->loadAll();
-        return $this->cache[$key] ?? $default;
+
+        if (array_key_exists($key, $this->cache)) {
+            return $this->cache[$key];
+        }
+
+        if ($this->allLoaded || isset($this->missingKeys[$key])) {
+            return $default;
+        }
+
+        // Lazy-load non-autoloaded options via WP's option/object cache once per request.
+        $sentinel = new \stdClass();
+        $value    = get_option($key, $sentinel);
+        if ($value === $sentinel) {
+            $this->missingKeys[$key] = true;
+            return $default;
+        }
+
+        $this->cache[$key] = $value;
+        return $value;
     }
 
     // ── Title / Meta ─────────────────────────────────────────────────
@@ -178,6 +232,27 @@ final class Options
     {
         $val = $this->get('cel_sitemap_taxonomies', ['category']);
         return is_array($val) ? $val : ['category'];
+    }
+
+    public function sitemapNewsEnabled(): bool
+    {
+        return (bool) $this->get('cel_sitemap_news_enabled', false);
+    }
+
+    public function discoveryFooterLinks(): bool
+    {
+        return (bool) $this->get('cel_discovery_footer_links', false);
+    }
+
+    // ── 404 Log caps ────────────────────────────────────────────────
+    public function notFoundRateLimit(): int
+    {
+        return (int) $this->get('cel_404_rate_limit', 100);
+    }
+
+    public function notFoundMaxRows(): int
+    {
+        return (int) $this->get('cel_404_max_rows', 50000);
     }
 
     // ── Schema ───────────────────────────────────────────────────────
@@ -269,6 +344,7 @@ final class Options
         // Update in-memory cache
         if ($this->cache !== null) {
             $this->cache[$key] = $value;
+            unset($this->missingKeys[$key]);
         }
     }
 
@@ -277,6 +353,8 @@ final class Options
      */
     public function invalidateCache(): void
     {
-        $this->cache = null;
+        $this->cache       = null;
+        $this->missingKeys = [];
+        $this->allLoaded   = false;
     }
 }

@@ -10,7 +10,40 @@ if (! defined('ABSPATH')) {
 
 final class Activator
 {
-    public static function activate(): void
+    public static function activate(bool $networkWide = false): void
+    {
+        if (
+            $networkWide
+            && \function_exists('is_multisite')
+            && \is_multisite()
+            && \function_exists('get_sites')
+        ) {
+            $networkId = \function_exists('get_current_network_id') ? (int) \get_current_network_id() : 1;
+            $siteIds   = \get_sites([
+                'fields'     => 'ids',
+                'number'     => 0,
+                'network_id' => $networkId,
+            ]);
+
+            if (\is_array($siteIds) && $siteIds !== []) {
+                foreach ($siteIds as $siteId) {
+                    if (\function_exists('switch_to_blog')) {
+                        \switch_to_blog((int) $siteId);
+                    }
+                    self::activateCurrentSite();
+                    if (\function_exists('restore_current_blog')) {
+                        \restore_current_blog();
+                    }
+                }
+
+                return;
+            }
+        }
+
+        self::activateCurrentSite();
+    }
+
+    private static function activateCurrentSite(): void
     {
         self::createTables();
         self::setDefaultOptions();
@@ -83,8 +116,10 @@ final class Activator
             'cel_noindex_author'     => [1, true],
             'cel_noindex_date'       => [1, true],
             'cel_noindex_search'     => [1, true],
-            'cel_sitemap_post_types' => [['post', 'page'], false],
-            'cel_sitemap_taxonomies' => [['category'], false],
+            'cel_sitemap_post_types'     => [['post', 'page'], false],
+            'cel_sitemap_taxonomies'     => [['category'], false],
+            'cel_sitemap_news_enabled'   => [0, false],
+            'cel_discovery_footer_links' => [0, true],
             'cel_schema_org'         => [1, true],
             'cel_schema_org_type'    => ['Organization', true],
             'cel_schema_org_name'    => ['', true],

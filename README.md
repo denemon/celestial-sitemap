@@ -208,10 +208,10 @@ add_filter('cel_canonical_url', function (string $url): string {
 - `{prefix}cel_404_log` — 404 error log (deduped by URL)
 
 **Options:**
-- `cel_*` — all prefixed, ~28 options
-- Frequently-read options (title, noindex, schema, OGP flags, verification codes) are `autoload=true`
-- Infrequently-read options (sitemap lists, robots.txt content, IndexNow key, 404 caps) are `autoload=false`
-- All options are bulk-loaded in a single query on first access via `Options::loadAll()`
+- `cel_*` — all prefixed, ~32 options
+- Frequently-read options (title, noindex, schema, OGP flags, verification codes, footer link flag) are `autoload=true`
+- Infrequently-read options (sitemap lists, News sitemap flag, robots.txt content, IndexNow key, 404 caps) are `autoload=false`
+- Autoloaded options are read from WordPress's `wp_load_alloptions()` cache with zero extra DB queries; non-autoloaded options are lazy-loaded once per request via `get_option()`
 
 **Post Meta:**
 - `_cel_title`, `_cel_description`, `_cel_canonical`, `_cel_og_image`, `_cel_noindex`
@@ -265,9 +265,8 @@ On admin pages, the plugin checks for:
 | Google XML Sitemaps | `defined('SM_VERSION')` or `class_exists('GoogleSitemapGenerator')` |
 | XML Sitemap & Google News | `class_exists('XMLSF_Sitemaps')` |
 | Jetpack Sitemaps  | `Jetpack::is_module_active('sitemaps')` |
-| Google Site Kit   | `defined('GOOGLESITEKIT_VERSION')` or `class_exists('Google\\Site_Kit\\Plugin')` |
 
-If detected, a warning notice is displayed. The plugin does **not** automatically deactivate
+If detected, a dismissible warning notice is displayed (stored per user and re-shown if the set of detected plugins changes). Google Site Kit is intentionally not flagged because it does not emit competing canonical or robots meta tags. The plugin does **not** automatically deactivate
 competing plugins or remove their hooks.
 
 ## Custom Post Type Schema Support
@@ -318,10 +317,11 @@ The full schema array can be further customized via `cel_schema_webpage`.
 6. **Sitemap batch queries** — `_prime_post_caches()` + `update_post_meta_cache()` eliminates N+1 queries
 7. **ETag + 304** — sitemaps support conditional requests
 8. **Unified head builder** — `HeadManager::collect()` resolves all metadata (description, canonical, OGP, schema) in a single pass at `template_redirect`; `outputHead()` at `wp_head` outputs the pre-built HTML with zero DB queries
-9. **Options bulk-loaded** — all `cel_*` options loaded in a single DB query, cached in memory per request
+9. **Options autoload cache** — autoloaded `cel_*` options are read from `wp_load_alloptions()` with zero extra DB queries; non-autoloaded options lazy-load once per request
 10. **Compiled redirect map** — three match types (exact O(1) hash, prefix longest-first, regex PCRE) cached in a single transient; direct indexed DB fallback for tables >10,000 entries
-11. **Versioned cache invalidation** — sitemap caches invalidated by incrementing a version counter (no LIKE queries)
-12. **Multisite-safe file cache** — per-site cache directory (`cel-sitemaps/{blog_id}/`) prevents cross-site collisions
+11. **Versioned cache invalidation + transient cleanup** — sitemap caches are invalidated by incrementing a version counter, purging stale `cel_sm_v*` DB transients to prevent `wp_options` bloat, and coalescing repeated hook fires within a single request
+12. **Lightweight sitemap index & cached HTML hub** — `/sitemap.xml` uses count/existence queries only (no synchronous full-segment build), file writes are atomic (temp file + rename), and `/cel-sitemap-hub/` is cached with ETag/304 support
+13. **Multisite-safe file cache** — per-site cache directory (`cel-sitemaps/{blog_id}/`) prevents cross-site collisions
 11. **404 dedup** — `ON DUPLICATE KEY UPDATE` avoids row explosion
 12. **404 rate limiting** — transient-based per-minute rate limiter prevents log flooding
 13. **404 table cap** — configurable max row count prevents unbounded growth

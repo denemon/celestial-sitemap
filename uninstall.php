@@ -17,20 +17,20 @@ function cel_uninstall_site(): void
     global $wpdb;
 
     // Remove all options
-    $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE 'cel\_%'");
+    $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE 'cel\\_%'");
 
-    // Remove transients
+    // Remove transients (escape underscores so they are literal characters)
     $wpdb->query(
         "DELETE FROM {$wpdb->options}
-         WHERE option_name LIKE '_transient_cel\_%'
-            OR option_name LIKE '_transient_timeout_cel\_%'"
+         WHERE option_name LIKE '\\_transient\\_cel\\_%'
+            OR option_name LIKE '\\_transient\\_timeout\\_cel\\_%'"
     );
 
     // Remove post meta
-    $wpdb->query("DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE '_cel\_%'");
+    $wpdb->query("DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE '\\_cel\\_%'");
 
     // Remove term meta
-    $wpdb->query("DELETE FROM {$wpdb->termmeta} WHERE meta_key LIKE '_cel\_%'");
+    $wpdb->query("DELETE FROM {$wpdb->termmeta} WHERE meta_key LIKE '\\_cel\\_%'");
 
     // Drop custom tables
     $wpdb->query("DROP TABLE IF EXISTS {$wpdb->prefix}cel_redirects");

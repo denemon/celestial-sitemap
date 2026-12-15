@@ -15,7 +15,13 @@ echo '<?xml version="1.0" encoding="UTF-8"?>';
 <xsl:output method="html" encoding="UTF-8" indent="yes"/>
 
 <xsl:template match="/">
-<html lang="en">
+<?php
+$cel_xsl_lang = function_exists('get_bloginfo') ? (string) get_bloginfo('language') : '';
+if ($cel_xsl_lang === '') {
+    $cel_xsl_lang = 'en';
+}
+?>
+<html lang="<?php echo htmlspecialchars($cel_xsl_lang, ENT_QUOTES, 'UTF-8'); ?>">
 <head>
     <title>XML Sitemap — Celestial Sitemap</title>
     <style>

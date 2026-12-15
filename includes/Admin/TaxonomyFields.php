@@ -149,9 +149,12 @@ final class TaxonomyFields
             return;
         }
 
-        $textFields = ['cel_title', 'cel_description'];
-        foreach ($textFields as $field) {
-            $value = isset($_POST[$field]) ? sanitize_text_field(wp_unslash($_POST[$field])) : '';
+        $textFields = [
+            'cel_title'       => 'sanitize_text_field',
+            'cel_description' => 'sanitize_textarea_field',
+        ];
+        foreach ($textFields as $field => $sanitizer) {
+            $value = isset($_POST[$field]) ? call_user_func($sanitizer, wp_unslash($_POST[$field])) : '';
             if ($value !== '') {
                 update_term_meta($termId, "_{$field}", $value);
             } else {

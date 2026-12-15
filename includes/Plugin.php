@@ -53,7 +53,10 @@ final class Plugin
      */
     public function boot(): void
     {
-        load_plugin_textdomain('celestial-sitemap', false, dirname(CEL_BASENAME) . '/languages');
+        // Load translations on `init` (WP 6.7+ warns if loaded before init).
+        add_action('init', static function (): void {
+            load_plugin_textdomain('celestial-sitemap', false, dirname(CEL_BASENAME) . '/languages');
+        }, 1);
 
         // Disable WP core sitemaps (5.5+) — this plugin provides its own.
         add_filter('wp_sitemaps_enabled', '__return_false');
@@ -63,7 +66,7 @@ final class Plugin
 
         $this->options        = new Options();
         $this->canonical      = new CanonicalManager($this->options);
-        $this->schema         = new SchemaManager($this->options);
+        $this->schema         = new SchemaManager($this->options, $this->canonical);
         $this->head           = new HeadManager($this->options, $this->canonical, $this->schema);
         $this->robots         = new RobotsManager($this->options);
         $this->sitemap        = new SitemapRouter($this->options);

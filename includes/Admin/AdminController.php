@@ -20,6 +20,9 @@ final class AdminController
 {
     private Options $opts;
 
+    /** @var string[] Recorded admin page hook suffixes from registerMenu(). */
+    private array $pageHooks = [];
+
     public function __construct(Options $opts)
     {
         $this->opts = $opts;
@@ -46,34 +49,40 @@ final class AdminController
 
     public function registerMenu(): void
     {
-        add_menu_page(
-            __('Celestial Sitemap', 'celestial-sitemap'),
-            __('Celestial Sitemap', 'celestial-sitemap'),
-            'manage_options',
-            'cel-dashboard',
-            [$this, 'renderDashboard'],
-            'dashicons-chart-area',
-            80
-        );
+        $this->pageHooks = [];
 
-        add_submenu_page('cel-dashboard', __('General Settings', 'celestial-sitemap'), __('Settings', 'celestial-sitemap'), 'manage_options', 'cel-dashboard', [$this, 'renderDashboard']);
-        add_submenu_page('cel-dashboard', __('Redirects', 'celestial-sitemap'), __('Redirects', 'celestial-sitemap'), 'manage_options', 'cel-redirects', [$this, 'renderRedirects']);
-        add_submenu_page('cel-dashboard', __('404 Log', 'celestial-sitemap'), __('404 Log', 'celestial-sitemap'), 'manage_options', 'cel-404-log', [$this, 'render404Log']);
-        add_submenu_page('cel-dashboard', __('robots.txt', 'celestial-sitemap'), __('robots.txt', 'celestial-sitemap'), 'manage_options', 'cel-robots-txt', [$this, 'renderRobotsTxt']);
+        $hooks = [
+            add_menu_page(
+                __('Celestial Sitemap', 'celestial-sitemap'),
+                __('Celestial Sitemap', 'celestial-sitemap'),
+                'manage_options',
+                'cel-dashboard',
+                [$this, 'renderDashboard'],
+                'dashicons-chart-area',
+                80
+            ),
+            add_submenu_page('cel-dashboard', __('General Settings', 'celestial-sitemap'), __('Settings', 'celestial-sitemap'), 'manage_options', 'cel-dashboard', [$this, 'renderDashboard']),
+            add_submenu_page('cel-dashboard', __('Redirects', 'celestial-sitemap'), __('Redirects', 'celestial-sitemap'), 'manage_options', 'cel-redirects', [$this, 'renderRedirects']),
+            add_submenu_page('cel-dashboard', __('404 Log', 'celestial-sitemap'), __('404 Log', 'celestial-sitemap'), 'manage_options', 'cel-404-log', [$this, 'render404Log']),
+            add_submenu_page('cel-dashboard', __('robots.txt', 'celestial-sitemap'), __('robots.txt', 'celestial-sitemap'), 'manage_options', 'cel-robots-txt', [$this, 'renderRobotsTxt']),
+        ];
+
+        foreach ($hooks as $hook) {
+            if (is_string($hook) && $hook !== '') {
+                $this->pageHooks[] = $hook;
+            }
+        }
+
+        $this->pageHooks = array_values(array_unique($this->pageHooks));
     }
 
     // ── Assets ───────────────────────────────────────────────────────
 
     public function enqueueAssets(string $hook): void
     {
-        $adminPages = [
-            'toplevel_page_cel-dashboard',
-            'cel-dashboard_page_cel-redirects',
-            'cel-dashboard_page_cel-404-log',
-            'cel-dashboard_page_cel-robots-txt',
-        ];
+        $isPluginPage = $this->isPluginAdminPage($hook);
 
-        $needsCss = in_array($hook, $adminPages, true)
+        $needsCss = $isPluginPage
             || $hook === 'post.php'
             || $hook === 'post-new.php'
             || $hook === 'edit-tags.php'
@@ -83,13 +92,39 @@ final class AdminController
             wp_enqueue_style('cel-admin', CEL_URL . 'assets/css/admin.css', [], CEL_VERSION);
         }
 
-        if (in_array($hook, $adminPages, true)) {
+        if ($isPluginPage) {
             wp_enqueue_script('cel-admin', CEL_URL . 'assets/js/admin.js', ['jquery'], CEL_VERSION, true);
             wp_localize_script('cel-admin', 'celAdmin', [
                 'ajaxUrl' => admin_url('admin-ajax.php'),
                 'nonce'   => wp_create_nonce('cel_admin_nonce'),
+                'i18n'    => [
+                    'done'                  => __('Done.', 'celestial-sitemap'),
+                    'error'                 => __('Error.', 'celestial-sitemap'),
+                    'requestFailed'         => __('Request failed.', 'celestial-sitemap'),
+                    'confirmDeleteRedirect' => __('Delete this redirect?', 'celestial-sitemap'),
+                    'confirmClear404'       => __('Clear all 404 entries?', 'celestial-sitemap'),
+                ],
             ]);
         }
+    }
+
+    private function isPluginAdminPage(string $hook): bool
+    {
+        if ($this->pageHooks !== []) {
+            return in_array($hook, $this->pageHooks, true);
+        }
+
+        if ($hook === 'toplevel_page_cel-dashboard') {
+            return true;
+        }
+
+        foreach (['cel-redirects', 'cel-404-log', 'cel-robots-txt'] as $slug) {
+            if (str_ends_with($hook, '_page_' . $slug)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ── Page renderers ───────────────────────────────────────────────
@@ -119,8 +154,11 @@ final class AdminController
         $totalPages  = max(1, (int) ceil($total / $perPage));
         $currentPage = min($currentPage, $totalPages);
         $offset      = ($currentPage - 1) * $perPage;
-        $redirects   = RedirectManager::getAll($perPage, $offset);
-        $pageUrl     = admin_url('admin.php?page=cel-redirects');
+        $redirects     = RedirectManager::getAll($perPage, $offset);
+        $pageUrl       = admin_url('admin.php?page=cel-redirects');
+        $prefillSource = isset($_GET['source'])
+            ? sanitize_text_field(rawurldecode((string) wp_unslash($_GET['source'])))
+            : '';
         require CEL_DIR . 'templates/admin/redirects.php';
     }
 
@@ -321,6 +359,9 @@ final class AdminController
         if (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) {
             return;
         }
+        if (wp_is_post_revision($postId) || wp_is_post_autosave($postId)) {
+            return;
+        }
         if (! current_user_can('edit_post', $postId)) {
             return;
         }
@@ -380,41 +421,62 @@ final class AdminController
         foreach ($textFields as $key => $sanitizer) {
             if (isset($_POST[$key])) {
                 $value = call_user_func($sanitizer, wp_unslash($_POST[$key]));
+                if ($key === 'cel_schema_org_type' && ! in_array($value, ['Organization', 'Person'], true)) {
+                    $value = 'Organization';
+                }
                 $this->opts->set($key, $value);
             }
         }
 
-        // FIX #3: Checkbox fields – absent = unchecked = 0.
-        $checkboxFields = [
-            'cel_noindex_archives',
-            'cel_noindex_tags',
-            'cel_noindex_author',
-            'cel_noindex_date',
-            'cel_noindex_search',
-            'cel_schema_org',
-            'cel_ogp_enabled',
-            'cel_breadcrumbs',
-        ];
-
-        foreach ($checkboxFields as $key) {
-            $value = isset($_POST[$key]) ? 1 : 0;
-            $this->opts->set($key, $value);
+        // Numeric 404 log limits — save when present.
+        foreach (['cel_404_rate_limit', 'cel_404_max_rows'] as $intKey) {
+            if (isset($_POST[$intKey])) {
+                $this->opts->set($intKey, absint(wp_unslash($_POST[$intKey])));
+            }
         }
 
-        // Post types (array)
-        if (isset($_POST['cel_sitemap_post_types'])) {
-            $pts = array_map('sanitize_key', (array) $_POST['cel_sitemap_post_types']);
+        // Only update toggle/list fields when the full settings form was sent.
+        // Partial AJAX calls (e.g. only verification codes) must not reset them.
+        if (isset($_POST['cel_settings_form'])) {
+            // FIX #3: Checkbox fields – absent = unchecked = 0.
+            $checkboxFields = [
+                'cel_noindex_archives',
+                'cel_noindex_tags',
+                'cel_noindex_author',
+                'cel_noindex_date',
+                'cel_noindex_search',
+                'cel_sitemap_news_enabled',
+                'cel_discovery_footer_links',
+                'cel_schema_org',
+                'cel_ogp_enabled',
+                'cel_breadcrumbs',
+            ];
+
+            foreach ($checkboxFields as $key) {
+                $value = isset($_POST[$key]) ? 1 : 0;
+                $this->opts->set($key, $value);
+            }
+
+            $registeredPostTypes = get_post_types(['public' => true], 'names');
+            $registeredTaxonomies = get_taxonomies(['public' => true], 'names');
+
+            // Post types (array)
+            $pts = isset($_POST['cel_sitemap_post_types'])
+                ? array_map('sanitize_key', (array) $_POST['cel_sitemap_post_types'])
+                : [];
+            if (is_array($registeredPostTypes) && $registeredPostTypes !== []) {
+                $pts = array_values(array_intersect($pts, $registeredPostTypes));
+            }
             $this->opts->set('cel_sitemap_post_types', $pts);
-        } else {
-            $this->opts->set('cel_sitemap_post_types', []);
-        }
 
-        // Taxonomies (array)
-        if (isset($_POST['cel_sitemap_taxonomies'])) {
-            $taxs = array_map('sanitize_key', (array) $_POST['cel_sitemap_taxonomies']);
+            // Taxonomies (array)
+            $taxs = isset($_POST['cel_sitemap_taxonomies'])
+                ? array_map('sanitize_key', (array) $_POST['cel_sitemap_taxonomies'])
+                : [];
+            if (is_array($registeredTaxonomies) && $registeredTaxonomies !== []) {
+                $taxs = array_values(array_intersect($taxs, $registeredTaxonomies));
+            }
             $this->opts->set('cel_sitemap_taxonomies', $taxs);
-        } else {
-            $this->opts->set('cel_sitemap_taxonomies', []);
         }
 
         // Search engine verification codes — plain text, sanitized.
@@ -444,10 +506,19 @@ final class AdminController
             wp_send_json_error(['message' => 'Unauthorized'], 403);
         }
 
-        $source = sanitize_text_field(wp_unslash($_POST['source'] ?? ''));
+        $matchType = sanitize_key(wp_unslash($_POST['match_type'] ?? 'exact'));
+        $rawSource = (string) wp_unslash($_POST['source'] ?? '');
+        if ($matchType === 'regex') {
+            // Preserve regex syntax such as named capture groups (?<id>\d+);
+            // strip only NUL bytes and line breaks. Pattern validity is checked in RedirectManager::add().
+            $source = trim((string) preg_replace('/[\r\n\0]+/', '', $rawSource));
+        } else {
+            // Decode percent-encoded multibyte paths before sanitize_text_field(),
+            // because WordPress's sanitize_text_field() strips %xx octets.
+            $source = sanitize_text_field(rawurldecode($rawSource));
+        }
         $target = esc_url_raw(wp_unslash($_POST['target'] ?? ''));
         $code   = absint($_POST['status_code'] ?? 301);
-        $matchType = sanitize_key(wp_unslash($_POST['match_type'] ?? 'exact'));
 
         if ($source === '' || $target === '') {
             wp_send_json_error(['message' => __('Source and target are required.', 'celestial-sitemap')]);
@@ -477,8 +548,11 @@ final class AdminController
             wp_send_json_error(['message' => 'Unauthorized'], 403);
         }
         $id = absint($_POST['id'] ?? 0);
-        RedirectManager::delete($id);
-        wp_send_json_success();
+        if (! RedirectManager::delete($id)) {
+            wp_send_json_error(['message' => __('Redirect not found.', 'celestial-sitemap')]);
+            return;
+        }
+        wp_send_json_success(['message' => __('Redirect deleted.', 'celestial-sitemap')]);
     }
 
     // ── AJAX: 404 ────────────────────────────────────────────────────
@@ -490,8 +564,11 @@ final class AdminController
             wp_send_json_error(['message' => 'Unauthorized'], 403);
         }
         $id = absint($_POST['id'] ?? 0);
-        NotFoundLogger::deleteEntry($id);
-        wp_send_json_success();
+        if (! NotFoundLogger::deleteEntry($id)) {
+            wp_send_json_error(['message' => __('404 entry not found.', 'celestial-sitemap')]);
+            return;
+        }
+        wp_send_json_success(['message' => __('404 entry deleted.', 'celestial-sitemap')]);
     }
 
     public function ajaxClear404(): void
@@ -500,7 +577,10 @@ final class AdminController
         if (! current_user_can('manage_options')) {
             wp_send_json_error(['message' => 'Unauthorized'], 403);
         }
-        NotFoundLogger::clearAll();
+        if (! NotFoundLogger::clearAll()) {
+            wp_send_json_error(['message' => __('Failed to clear the 404 log.', 'celestial-sitemap')]);
+            return;
+        }
         wp_send_json_success(['message' => __('404 log cleared.', 'celestial-sitemap')]);
     }
 

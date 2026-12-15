@@ -57,4 +57,16 @@ final class CoreLifecycleTest extends CelestialSitemap_TestCase
         $this->assertSame(CEL_VERSION, get_option('cel_version'));
         $this->assertFalse(get_option('cel_flush_rewrite_rules', false));
     }
+
+    public function test_activate_only_iterates_multisite_blogs_when_network_wide(): void
+    {
+        $GLOBALS['cel_test_multisite'] = true;
+        $GLOBALS['cel_test_site_ids']  = [1, 2];
+
+        Activator::activate(false);
+        $this->assertSame([], $GLOBALS['cel_test_switched_blogs']);
+
+        Activator::activate(true);
+        $this->assertSame([1, 2], $GLOBALS['cel_test_switched_blogs']);
+    }
 }

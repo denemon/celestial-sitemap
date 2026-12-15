@@ -30,6 +30,9 @@ final class IndexNowPinger
     private const KEY_QUERY_VAR    = 'cel_indexnow_key';
     private const DEBOUNCE_SECONDS = 60;
 
+    /** @var array<int, object> Posts awaiting save_post meta persistence before pinging. */
+    private array $pendingPosts = [];
+
     public function __construct(private Options $opts)
     {
     }
@@ -40,6 +43,8 @@ final class IndexNowPinger
         add_filter('query_vars', [$this, 'addQueryVars']);
         add_action('template_redirect', [$this, 'maybeServeKeyFile'], 1);
         add_action('transition_post_status', [$this, 'handleTransition'], 10, 3);
+        add_action('save_post', [$this, 'handlePostSaved'], 99, 2);
+        add_action('shutdown', [$this, 'flushPendingPings']);
     }
 
     public function registerRewrite(): void
@@ -66,7 +71,9 @@ final class IndexNowPinger
         if ((int) get_query_var(self::KEY_QUERY_VAR) !== 1) {
             return;
         }
+        $this->cleanOutputBuffer();
         $this->serveKeyFile();
+        exit;
     }
 
     /**
@@ -87,19 +94,40 @@ final class IndexNowPinger
 
     /**
      * Emit the key as plain text at the fixed verification endpoint.
+     *
+     * Does not call wp_die(), which would append an HTML error page and
+     * send HTTP 500 in real WordPress environments; maybeServeKeyFile()
+     * terminates the request via exit.
      */
     public function serveKeyFile(): void
     {
         $key = $this->ensureKey();
 
+        status_header(200);
+
         if (! headers_sent()) {
             header('Content-Type: text/plain; charset=utf-8');
             header('X-Robots-Tag: noindex');
+            header('X-Content-Type-Options: nosniff');
             header('Cache-Control: public, max-age=86400');
         }
 
         echo $key;
-        wp_die();
+    }
+
+    private function cleanOutputBuffer(): void
+    {
+        if (headers_sent()) {
+            return;
+        }
+
+        $attempts = ob_get_level();
+        while ($attempts > 0 && ob_get_level() > 0) {
+            if (! @ob_end_clean()) {
+                break;
+            }
+            $attempts--;
+        }
     }
 
     /**
@@ -131,11 +159,77 @@ final class IndexNowPinger
             return;
         }
 
+        // When publishing from the post editor form, transition_post_status fires
+        // BEFORE AdminController::saveMetaBox() persists _cel_noindex on save_post:10.
+        // Defer pinging until save_post:99 (or shutdown) so freshly checked noindex
+        // posts are never announced to IndexNow.
+        if (isset($_POST['cel_meta_nonce'])) {
+            $this->pendingPosts[$postId] = $post;
+            return;
+        }
+
+        $this->dispatchPostPing($post);
+    }
+
+    /**
+     * Runs on save_post:99 after meta box fields (including _cel_noindex) are persisted.
+     */
+    public function handlePostSaved(int $postId, mixed $post = null): void
+    {
+        if (! isset($this->pendingPosts[$postId])) {
+            return;
+        }
+
+        $queuedPost = $this->pendingPosts[$postId];
+        unset($this->pendingPosts[$postId]);
+
+        $this->dispatchPostPing(is_object($post) ? $post : $queuedPost);
+    }
+
+    /**
+     * Fallback flush on shutdown in case save_post did not fire for a queued post.
+     */
+    public function flushPendingPings(): void
+    {
+        if ($this->pendingPosts === []) {
+            return;
+        }
+
+        $queued             = $this->pendingPosts;
+        $this->pendingPosts = [];
+
+        foreach ($queued as $post) {
+            $this->dispatchPostPing($post);
+        }
+    }
+
+    private function dispatchPostPing(object $post): void
+    {
+        $postId = (int) ($post->ID ?? 0);
+        if ($postId <= 0) {
+            return;
+        }
+
+        $defaultEnabled = true;
+        if (function_exists('wp_get_environment_type') && wp_get_environment_type() !== 'production') {
+            $defaultEnabled = false;
+        }
+
+        if (! (bool) apply_filters('cel_indexnow_enabled', $defaultEnabled, $post)) {
+            return;
+        }
+
         if (get_post_meta($postId, '_cel_noindex', true) === '1') {
             return;
         }
 
-        $key = trim($this->opts->indexNowKey());
+        if (! empty($post->post_password)) {
+            return;
+        }
+
+        // Lazily generate a key on first publish so the very first content
+        // change is also announced (the dashboard may never have been opened).
+        $key = $this->ensureKey();
         if ($key === '') {
             return;
         }

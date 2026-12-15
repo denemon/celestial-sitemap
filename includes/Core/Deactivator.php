@@ -10,14 +10,53 @@ if (! defined('ABSPATH')) {
 
 final class Deactivator
 {
-    public static function deactivate(): void
+    public static function deactivate(bool $networkDeactivating = false): void
     {
-        // Clear plugin transients
+        if (
+            $networkDeactivating
+            && \function_exists('is_multisite')
+            && \is_multisite()
+            && \function_exists('get_sites')
+        ) {
+            $networkId = \function_exists('get_current_network_id') ? (int) \get_current_network_id() : 1;
+            $siteIds   = \get_sites([
+                'fields'     => 'ids',
+                'number'     => 0,
+                'network_id' => $networkId,
+            ]);
+
+            if (\is_array($siteIds) && $siteIds !== []) {
+                foreach ($siteIds as $siteId) {
+                    if (\function_exists('switch_to_blog')) {
+                        \switch_to_blog((int) $siteId);
+                    }
+                    self::deactivateCurrentSite();
+                    if (\function_exists('restore_current_blog')) {
+                        \restore_current_blog();
+                    }
+                }
+
+                $parentDir = WP_CONTENT_DIR . '/cache/cel-sitemaps';
+                if (\is_dir($parentDir)) {
+                    @\rmdir($parentDir);
+                }
+
+                return;
+            }
+        }
+
+        self::deactivateCurrentSite();
+    }
+
+    private static function deactivateCurrentSite(): void
+    {
+        // Clear plugin transients. Escape the leading underscores so they are
+        // treated literally rather than as LIKE single-character wildcards.
         global $wpdb;
         $wpdb->query(
             "DELETE FROM {$wpdb->options}
-             WHERE option_name LIKE '_transient_cel\_%'
-                OR option_name LIKE '_transient_timeout_cel\_%'"
+             WHERE option_name LIKE '\\_transient\\_cel\\_%'
+                OR option_name LIKE '\\_transient\\_timeout\\_cel\\_%'"
         );
 
         // Unschedule cron events (loop ensures all instances are cleared)

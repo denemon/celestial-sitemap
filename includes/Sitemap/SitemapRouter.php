@@ -64,6 +64,9 @@ final class SitemapRouter
 
     private Options $opts;
 
+    /** Whether automatic hook invalidation has already run during this request. */
+    private bool $invalidatedThisRequest = false;
+
     public function __construct(Options $opts)
     {
         $this->opts     = $opts;
@@ -86,12 +89,19 @@ final class SitemapRouter
         // would persist an incomplete rule set, breaking other plugins' URLs.
         \add_action('wp_loaded', [$this, 'maybeFlushRewriteRules']);
 
-        // Cache invalidation + background pre-generation
+        // Cache invalidation + background pre-generation (deduped per request)
         \add_action('save_post', [$this, 'invalidateOnSave'], 10, 2);
-        \add_action('delete_post', [$this, 'invalidateAll']);
-        \add_action('created_term', [$this, 'invalidateAll']);
-        \add_action('edited_term', [$this, 'invalidateAll']);
-        \add_action('delete_term', [$this, 'invalidateAll']);
+        \add_action('transition_post_status', [$this, 'invalidateOnTransition'], 10, 3);
+        \add_action('delete_post', [$this, 'invalidateOnce']);
+        \add_action('created_term', [$this, 'invalidateOnce']);
+        \add_action('edited_term', [$this, 'invalidateOnce']);
+        \add_action('delete_term', [$this, 'invalidateOnce']);
+        \add_action('added_term_meta', [$this, 'invalidateOnTermMeta'], 10, 3);
+        \add_action('updated_term_meta', [$this, 'invalidateOnTermMeta'], 10, 3);
+        \add_action('deleted_term_meta', [$this, 'invalidateOnTermMeta'], 10, 3);
+        \add_action('added_post_meta', [$this, 'invalidateOnTermMeta'], 10, 3);
+        \add_action('updated_post_meta', [$this, 'invalidateOnTermMeta'], 10, 3);
+        \add_action('deleted_post_meta', [$this, 'invalidateOnTermMeta'], 10, 3);
 
         // Cron callback for background pre-generation
         \add_action('cel_pregenerate_sitemaps', [$this, 'pregenerateSitemaps']);
@@ -257,8 +267,12 @@ final class SitemapRouter
             return false;
         }
 
-        if ($type === 'index' || $type === 'news') {
+        if ($type === 'index') {
             return $page === 1;
+        }
+
+        if ($type === 'news') {
+            return $page === 1 && $this->opts->sitemapNewsEnabled();
         }
 
         if ($type === 'recent') {
@@ -273,15 +287,87 @@ final class SitemapRouter
             return $this->hasSitemapPage($this->countImagePosts(), $page);
         }
 
-        if (\post_type_exists($type)) {
+        if ($this->isAllowedPostType($type)) {
             return $this->hasSitemapPage($this->countPostType($type), $page);
         }
 
-        if (\taxonomy_exists($type)) {
+        if ($this->isAllowedTaxonomy($type)) {
             return $this->hasSitemapPage($this->countTaxonomy($type), $page);
         }
 
         return false;
+    }
+
+    private function isAllowedPostType(string $type): bool
+    {
+        if (! \in_array($type, $this->opts->sitemapPostTypes(), true)) {
+            return false;
+        }
+
+        if (! \post_type_exists($type)) {
+            return false;
+        }
+
+        return $this->isPublicPostType($type);
+    }
+
+    private function isAllowedTaxonomy(string $type): bool
+    {
+        if (! \in_array($type, $this->opts->sitemapTaxonomies(), true)) {
+            return false;
+        }
+
+        if (! \taxonomy_exists($type)) {
+            return false;
+        }
+
+        return $this->isPublicTaxonomy($type);
+    }
+
+    private function isPublicPostType(string $type): bool
+    {
+        if (\function_exists('get_post_type_object')) {
+            $obj = \get_post_type_object($type);
+            if (\is_object($obj) && isset($obj->public) && ! $obj->public) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @return string[]
+     */
+    private function allowedSitemapPostTypes(): array
+    {
+        return \array_values(\array_filter(
+            $this->opts->sitemapPostTypes(),
+            fn(string $pt): bool => $this->isPublicPostType($pt)
+        ));
+    }
+
+    /**
+     * @return string[]
+     */
+    private function allowedSitemapTaxonomies(): array
+    {
+        return \array_values(\array_filter(
+            $this->opts->sitemapTaxonomies(),
+            fn(string $tax): bool => $this->isPublicTaxonomy($tax)
+        ));
+    }
+
+    private function isPublicTaxonomy(string $type): bool
+    {
+        if (\function_exists('get_taxonomy')) {
+            $obj = \get_taxonomy($type);
+            if (\is_object($obj) && isset($obj->public) && ! $obj->public) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function hasSitemapPage(int $count, int $page): bool
@@ -308,34 +394,55 @@ final class SitemapRouter
      */
     private function detectFromUri(): array
     {
-        $uri  = \wp_parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-        $path = $uri !== null && $uri !== false ? \rawurldecode(\basename($uri)) : '';
+        $path = \wp_parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+        if ($path === null || $path === false) {
+            return ['', 1, false];
+        }
+        $path = \rawurldecode((string) $path);
 
-        if ($path === 'cel-sitemap.xml') {
+        // These endpoints exist only at the site's home path (top-level rewrite
+        // rules). Do not hijack arbitrary paths such as /foo/sitemap.xml or a
+        // sitemap owned by another plugin in a subdirectory.
+        $homePath = (string) \wp_parse_url(\home_url('/'), PHP_URL_PATH);
+        $homePath = \rtrim($homePath, '/');
+        if ($homePath !== '') {
+            if (! \str_starts_with($path, $homePath . '/')) {
+                return ['', 1, false];
+            }
+            $path = \substr($path, \strlen($homePath));
+        }
+
+        $candidate = \trim($path, '/');
+        if ($candidate === '' || \str_contains($candidate, '/')) {
+            return ['', 1, false];
+        }
+
+        if ($candidate === 'cel-sitemap.xml' || $candidate === 'sitemap.xml') {
             return ['index', 1, false];
         }
 
-        if ($path === 'sitemap.xml') {
-            return ['index', 1, false];
-        }
-
-        if ($path === 'sitemap-recent.xml') {
+        if ($candidate === 'sitemap-recent.xml') {
             return ['recent', 1, false];
         }
 
-        if ($path === 'cel-sitemap.xsl') {
+        if ($candidate === 'cel-sitemap.xsl') {
             return ['', 1, true];
         }
 
-        if ($path === 'cel-sitemap-hub') {
+        if ($candidate === 'cel-sitemap-hub') {
             return ['hub', 1, false];
         }
 
-        if (\preg_match('/^cel-sitemap-([a-z0-9_-]+?)-(\d+)\.xml$/', $path, $m)) {
+        if (\preg_match('/^cel-sitemap-([a-z0-9_-]+?)-(\d+)\.xml$/', $candidate, $m)) {
+            // Support post types or taxonomies whose slug ends with -{digits} (e.g. product-2024).
+            $fullSlug = $m[1] . '-' . $m[2];
+            if ($this->isAllowedPostType($fullSlug) || $this->isAllowedTaxonomy($fullSlug)) {
+                return [$fullSlug, 1, false];
+            }
             return [$m[1], \max(1, (int) $m[2]), false];
         }
 
-        if (\preg_match('/^cel-sitemap-([a-z0-9_-]+?)\.xml$/', $path, $m)) {
+        if (\preg_match('/^cel-sitemap-([a-z0-9_-]+?)\.xml$/', $candidate, $m)) {
             return [$m[1], 1, false];
         }
 
@@ -350,35 +457,35 @@ final class SitemapRouter
      * @param string   $suffix  Cache key suffix (e.g., "idx", "post_p1")
      * @param callable $builder Returns XML string
      */
-    private function getCachedOrGenerate(string $suffix, callable $builder): string
+    private function getCachedOrGenerate(string $suffix, callable $builder, string $ext = 'xml'): string
     {
         $cacheKey = $this->cacheKey($suffix);
 
         // Tier 1: File cache (zero DB queries)
-        $xml = $this->readFileCache($cacheKey);
-        if ($xml !== null) {
-            return $xml;
+        $cachedContent = $this->readFileCache($cacheKey, $ext);
+        if ($cachedContent !== null) {
+            return $cachedContent;
         }
 
         // Tier 2: Transient (1 DB query, useful when file system is read-only)
         $cached = \get_transient($cacheKey);
         if (\is_string($cached) && $cached !== '') {
             // Backfill file cache
-            $this->writeFileCache($cacheKey, $cached);
+            $this->writeFileCache($cacheKey, $cached, $ext);
             return $cached;
         }
 
         // Tier 3: Generate
-        $xml = $builder();
-        if ($xml === '') {
+        $content = $builder();
+        if ($content === '') {
             return '';
         }
 
         // Store in both tiers
-        \set_transient($cacheKey, $xml, $this->cacheTtl);
-        $this->writeFileCache($cacheKey, $xml);
+        \set_transient($cacheKey, $content, $this->cacheTtl);
+        $this->writeFileCache($cacheKey, $content, $ext);
 
-        return $xml;
+        return $content;
     }
 
     // ── Cache version ───────────────────────────────────────────────
@@ -408,9 +515,9 @@ final class SitemapRouter
         return WP_CONTENT_DIR . '/cache/cel-sitemaps/' . $blogId . '/';
     }
 
-    private function readFileCache(string $key): ?string
+    private function readFileCache(string $key, string $ext = 'xml'): ?string
     {
-        $file = $this->getCacheDir() . $key . '.xml';
+        $file = $this->getCacheDir() . $key . '.' . $ext;
         if (\is_readable($file) && \filemtime($file) > \time() - $this->cacheTtl) {
             $content = \file_get_contents($file);
             return $content !== false ? $content : null;
@@ -418,7 +525,7 @@ final class SitemapRouter
         return null;
     }
 
-    private function writeFileCache(string $key, string $xml): void
+    private function writeFileCache(string $key, string $content, string $ext = 'xml'): void
     {
         $dir = $this->getCacheDir();
         if (! \wp_mkdir_p($dir)) {
@@ -431,7 +538,18 @@ final class SitemapRouter
             \file_put_contents($indexFile, "<?php\n// Silence is golden.\n");
         }
 
-        \file_put_contents($dir . $key . '.xml', $xml, LOCK_EX);
+        $targetFile = $dir . $key . '.' . $ext;
+        $tmpFile    = $dir . $key . '.' . \getmypid() . '.' . \uniqid('', true) . '.tmp';
+
+        // Atomic write via temp file + rename so concurrent readers never observe
+        // a half-written sitemap. Fall back to locked write on filesystems where
+        // rename-over-existing is unsupported.
+        if (\file_put_contents($tmpFile, $content, LOCK_EX) !== false) {
+            if (! @\rename($tmpFile, $targetFile)) {
+                \file_put_contents($targetFile, $content, LOCK_EX);
+                @\unlink($tmpFile);
+            }
+        }
     }
 
     private function flushFileCache(): void
@@ -441,105 +559,108 @@ final class SitemapRouter
             return;
         }
 
-        $files = \glob($dir . '*.xml');
-        if (! \is_array($files)) {
-            return;
-        }
-
-        foreach ($files as $file) {
-            if (\is_file($file)) {
-                \unlink($file);
+        foreach (['*.xml', '*.html'] as $pattern) {
+            $files = \glob($dir . $pattern);
+            if (! \is_array($files)) {
+                continue;
+            }
+            foreach ($files as $file) {
+                if (\is_file($file)) {
+                    \unlink($file);
+                }
             }
         }
     }
 
     // ── Index builder ───────────────────────────────────────────────
 
+    /**
+     * Build the sitemap index using lightweight counts/existence checks only.
+     * Individual segment XMLs are built on demand or by background pre-generation
+     * so /sitemap.xml never times out on large sites.
+     */
     private function buildIndex(): string
     {
-        $entries = [];
+        $entries       = [];
+        $latestPostMod = null;
+        $getLatestMod  = function () use (&$latestPostMod): string {
+            if ($latestPostMod === null) {
+                $latestPostMod = $this->lastModifiedAcrossPostTypes();
+            }
+            return $latestPostMod;
+        };
 
-        $this->maybeAppendIndexEntry(
-            $entries,
-            'recent',
-            fn() => $this->buildRecentSitemap(),
-            \home_url('/sitemap-recent.xml'),
-            $this->formatLastmod(null)
-        );
+        if ($this->hasRecentPosts(self::RECENT_MAX_AGE_DAYS)) {
+            $entries[] = [
+                'loc'     => \home_url('/sitemap-recent.xml'),
+                'lastmod' => $getLatestMod(),
+            ];
+        }
 
-        foreach ($this->opts->sitemapPostTypes() as $pt) {
+        foreach ($this->allowedSitemapPostTypes() as $pt) {
             $count = $this->countPostType($pt);
             if ($count === 0) {
                 continue;
             }
-            $chunks = (int) \ceil($count / self::MAX_URLS);
+            $chunks  = (int) \ceil($count / self::MAX_URLS);
+            $lastmod = $this->lastModifiedPostType($pt);
             for ($i = 1; $i <= $chunks; $i++) {
-                $slug    = $chunks > 1 ? "{$pt}-{$i}" : $pt;
-                $lastmod = $this->lastModifiedPostType($pt);
-                $this->maybeAppendIndexEntry(
-                    $entries,
-                    "{$pt}_p{$i}",
-                    fn() => $this->buildSitemap($pt, $i),
-                    \home_url("/cel-sitemap-{$slug}.xml"),
-                    $lastmod
-                );
+                $slug      = $chunks > 1 ? "{$pt}-{$i}" : $pt;
+                $entries[] = [
+                    'loc'     => \home_url("/cel-sitemap-{$slug}.xml"),
+                    'lastmod' => $lastmod,
+                ];
             }
         }
 
-        foreach ($this->opts->sitemapTaxonomies() as $tax) {
+        foreach ($this->allowedSitemapTaxonomies() as $tax) {
             $count = $this->countTaxonomy($tax);
             if ($count === 0) {
                 continue;
             }
             $chunks = (int) \ceil($count / self::MAX_URLS);
             for ($i = 1; $i <= $chunks; $i++) {
-                $slug = $chunks > 1 ? "{$tax}-{$i}" : $tax;
-                $this->maybeAppendIndexEntry(
-                    $entries,
-                    "{$tax}_p{$i}",
-                    fn() => $this->buildSitemap($tax, $i),
-                    \home_url("/cel-sitemap-{$slug}.xml"),
-                    $this->formatLastmod(null)
-                );
+                $slug      = $chunks > 1 ? "{$tax}-{$i}" : $tax;
+                $entries[] = [
+                    'loc'     => \home_url("/cel-sitemap-{$slug}.xml"),
+                    'lastmod' => '',
+                ];
             }
         }
 
-        // News sitemap — always listed in the index so crawlers can
-        // discover it even when no articles were published in the last 48 h.
-        $entries[] = [
-            'loc'     => \home_url('/cel-sitemap-news.xml'),
-            'lastmod' => $this->formatLastmod(null),
-        ];
+        // News sitemap — only included when explicitly enabled in settings.
+        if ($this->opts->sitemapNewsEnabled()) {
+            $entries[] = [
+                'loc'     => \home_url('/cel-sitemap-news.xml'),
+                'lastmod' => '',
+            ];
+        }
 
         // Image sitemap (posts with featured images)
         $imageCount = $this->countImagePosts();
         if ($imageCount > 0) {
-            $chunks = (int) \ceil($imageCount / self::MAX_URLS);
+            $chunks  = (int) \ceil($imageCount / self::MAX_URLS);
+            $lastmod = $getLatestMod();
             for ($i = 1; $i <= $chunks; $i++) {
-                $slug = $chunks > 1 ? "image-{$i}" : 'image';
-                $this->maybeAppendIndexEntry(
-                    $entries,
-                    "image_p{$i}",
-                    fn() => $this->buildImageSitemap($i),
-                    \home_url("/cel-sitemap-{$slug}.xml"),
-                    $this->formatLastmod(null)
-                );
+                $slug      = $chunks > 1 ? "image-{$i}" : 'image';
+                $entries[] = [
+                    'loc'     => \home_url("/cel-sitemap-{$slug}.xml"),
+                    'lastmod' => $lastmod,
+                ];
             }
         }
 
         // Video sitemap (posts containing YouTube embeds)
         $videoCount = $this->countVideoPosts();
         if ($videoCount > 0) {
-            $chunks = (int) \ceil($videoCount / self::MAX_URLS);
+            $chunks  = (int) \ceil($videoCount / self::MAX_URLS);
+            $lastmod = $getLatestMod();
             for ($i = 1; $i <= $chunks; $i++) {
-                $slug = $chunks > 1 ? "video-{$i}" : 'video';
-                $this->maybeAppendIndexEntry(
-                    $entries,
-                    "video_p{$i}",
-                    fn() => $this->buildVideoSitemap($i),
-                    \home_url("/cel-sitemap-{$slug}.xml"),
-                    $this->formatLastmod(null)
-                );
+                $slug      = $chunks > 1 ? "video-{$i}" : 'video';
+                $entries[] = [
+                    'loc'     => \home_url("/cel-sitemap-{$slug}.xml"),
+                    'lastmod' => $lastmod,
+                ];
             }
         }
 
@@ -554,28 +675,15 @@ final class SitemapRouter
             }
             $xml .= "  <sitemap>\n";
             $xml .= '    <loc>' . $loc . "</loc>\n";
-            $xml .= '    <lastmod>' . $this->escXml($e['lastmod'] ?? '') . "</lastmod>\n";
+            $lastmod = (string) ($e['lastmod'] ?? '');
+            if ($lastmod !== '') {
+                $xml .= '    <lastmod>' . $this->escXml($lastmod) . "</lastmod>\n";
+            }
             $xml .= "  </sitemap>\n";
         }
 
         $xml .= '</sitemapindex>';
         return $xml;
-    }
-
-    /**
-     * @param array<int, array{loc: string, lastmod: string}> $entries
-     */
-    private function maybeAppendIndexEntry(array &$entries, string $cacheSuffix, callable $builder, string $loc, string $lastmod): void
-    {
-        $xml = $this->getCachedOrGenerate($cacheSuffix, $builder);
-        if ($xml === '') {
-            return;
-        }
-
-        $entries[] = [
-            'loc'     => $loc,
-            'lastmod' => $lastmod,
-        ];
     }
 
     // ── Per-type sitemap builder ────────────────────────────────────
@@ -584,9 +692,9 @@ final class SitemapRouter
     {
         $offset = ($page - 1) * self::MAX_URLS;
 
-        if (\post_type_exists($type)) {
+        if ($this->isAllowedPostType($type)) {
             $urls = $this->getPostTypeUrls($type, self::MAX_URLS, $offset);
-        } elseif (\taxonomy_exists($type)) {
+        } elseif ($this->isAllowedTaxonomy($type)) {
             $urls = $this->getTaxonomyUrls($type, self::MAX_URLS, $offset);
         } else {
             return '';
@@ -596,10 +704,21 @@ final class SitemapRouter
             return '';
         }
 
+        $hasImages = false;
+        foreach ($urls as $u) {
+            if (\is_array($u) && ! empty($u['images'])) {
+                $hasImages = true;
+                break;
+            }
+        }
+
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
         $xml .= '<?xml-stylesheet type="text/xsl" href="' . \esc_url(\home_url('/cel-sitemap.xsl')) . '"?>' . "\n";
         $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
-        $xml .= ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' . "\n";
+        if ($hasImages) {
+            $xml .= ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"';
+        }
+        $xml .= '>' . "\n";
 
         foreach ($urls as $u) {
             if (! \is_array($u) || empty($u['loc'])) {
@@ -692,6 +811,7 @@ final class SitemapRouter
         $urls = $this->getNewsUrls();
 
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
+        $xml .= '<?xml-stylesheet type="text/xsl" href="' . \esc_url(\home_url('/cel-sitemap.xsl')) . '"?>' . "\n";
         $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
 
         // Only declare news/image namespaces when entries exist.
@@ -704,7 +824,7 @@ final class SitemapRouter
         $xml .= '>' . "\n";
 
         $siteName = \get_bloginfo('name');
-        $language = \substr(\get_locale(), 0, 2);
+        $language = $this->formatNewsLanguage((string) \get_locale());
 
         foreach ($urls as $u) {
             $loc = \esc_url($u['loc'] ?? '');
@@ -765,6 +885,7 @@ final class SitemapRouter
         }
 
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
+        $xml .= '<?xml-stylesheet type="text/xsl" href="' . \esc_url(\home_url('/cel-sitemap.xsl')) . '"?>' . "\n";
         $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
         $xml .= ' xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">' . "\n";
 
@@ -869,6 +990,7 @@ final class SitemapRouter
               AND noidx.meta_key = '_cel_noindex'
               AND noidx.meta_value = '1'
              WHERE p.post_type = %s AND p.post_status = 'publish'
+               AND p.post_password = ''
                AND noidx.post_id IS NULL
              ORDER BY p.post_modified_gmt DESC
              LIMIT %d OFFSET %d",
@@ -892,21 +1014,23 @@ final class SitemapRouter
 
         $thumbnailMap = $this->batchLoadThumbnails($intIds);
 
-        $urls = [];
+        $urls     = [];
+        $seenLocs = [];
         foreach ($intIds as $id) {
             if (\get_post_meta($id, '_cel_noindex', true) === '1') {
                 continue;
             }
 
             $post = \get_post($id);
-            if (! $post) {
+            if (! $post || ! empty($post->post_password)) {
                 continue;
             }
 
-            $permalink = \get_permalink($post);
-            if (! $permalink) {
+            $loc = $this->resolveSitemapPostUrl($post);
+            if ($loc === '' || isset($seenLocs[$loc])) {
                 continue;
             }
+            $seenLocs[$loc] = true;
 
             $timestamp = \strtotime($post->post_modified_gmt);
             $lastmod   = $this->formatLastmod($timestamp === false ? null : $timestamp);
@@ -917,7 +1041,7 @@ final class SitemapRouter
             }
 
             $urls[] = [
-                'loc'     => $permalink,
+                'loc'     => $loc,
                 'lastmod' => $lastmod,
                 'images'  => $images,
             ];
@@ -995,19 +1119,21 @@ final class SitemapRouter
             return [];
         }
 
-        $urls = [];
+        $urls     = [];
+        $seenLocs = [];
         foreach ($terms as $term) {
             if (\get_term_meta($term->term_id, '_cel_noindex', true) === '1') {
                 continue;
             }
 
-            $link = \get_term_link($term);
-            if (\is_wp_error($link)) {
+            $loc = $this->resolveSitemapTermUrl($term);
+            if ($loc === '' || isset($seenLocs[$loc])) {
                 continue;
             }
+            $seenLocs[$loc] = true;
 
             $urls[] = [
-                'loc'     => $link,
+                'loc'     => $loc,
                 'lastmod' => '',
                 'images'  => [],
             ];
@@ -1030,6 +1156,7 @@ final class SitemapRouter
         $ids = (array) $wpdb->get_col($wpdb->prepare(
             "SELECT ID FROM {$wpdb->posts}
              WHERE post_type = 'post' AND post_status = 'publish'
+             AND post_password = ''
              AND post_date_gmt >= %s
              ORDER BY post_date_gmt DESC
              LIMIT %d",
@@ -1037,18 +1164,10 @@ final class SitemapRouter
             self::NEWS_MAX_URLS
         ));
 
+        // Google News sitemaps only accept articles published within the
+        // last 48 hours; do not fall back to stale articles when empty.
         if (empty($ids)) {
-            $ids = (array) $wpdb->get_col($wpdb->prepare(
-                "SELECT ID FROM {$wpdb->posts}
-                 WHERE post_type = 'post' AND post_status = 'publish'
-                 ORDER BY post_date_gmt DESC
-                 LIMIT %d",
-                1
-            ));
-
-            if (empty($ids)) {
-                return [];
-            }
+            return [];
         }
 
         $intIds = \array_map('intval', $ids);
@@ -1060,21 +1179,23 @@ final class SitemapRouter
 
         $thumbnailMap = $this->batchLoadThumbnails($intIds);
 
-        $urls = [];
+        $urls     = [];
+        $seenLocs = [];
         foreach ($intIds as $id) {
             if (\get_post_meta($id, '_cel_noindex', true) === '1') {
                 continue;
             }
 
             $post = \get_post($id);
-            if (! $post) {
+            if (! $post || ! empty($post->post_password)) {
                 continue;
             }
 
-            $permalink = \get_permalink($post);
-            if (! $permalink) {
+            $loc = $this->resolveSitemapPostUrl($post);
+            if ($loc === '' || isset($seenLocs[$loc])) {
                 continue;
             }
+            $seenLocs[$loc] = true;
 
             $pubTimestamp = \strtotime($post->post_date_gmt);
             $pubDate      = $this->formatLastmod($pubTimestamp === false ? null : $pubTimestamp);
@@ -1085,7 +1206,7 @@ final class SitemapRouter
             }
 
             $urls[] = [
-                'loc'              => $permalink,
+                'loc'              => $loc,
                 'publication_date' => $pubDate,
                 'title'            => \get_the_title($post),
                 'images'           => $images,
@@ -1104,7 +1225,7 @@ final class SitemapRouter
     {
         global $wpdb;
 
-        $postTypes = $this->opts->sitemapPostTypes();
+        $postTypes = $this->allowedSitemapPostTypes();
         if (empty($postTypes)) {
             return [];
         }
@@ -1123,8 +1244,17 @@ final class SitemapRouter
               AND noidx.meta_key = '_cel_noindex'
               AND noidx.meta_value = '1'
              WHERE post_type IN ({$placeholders}) AND post_status = 'publish'
+             AND post_password = ''
              AND noidx.post_id IS NULL
-             AND (post_content LIKE '%%youtube.com%%' OR post_content LIKE '%%youtu.be%%')
+             AND (
+                 post_content LIKE '%%youtube.com/watch%%'
+                 OR post_content LIKE '%%youtube.com/embed/%%'
+                 OR post_content LIKE '%%youtube.com/shorts/%%'
+                 OR post_content LIKE '%%youtube.com/live/%%'
+                 OR post_content LIKE '%%youtube.com/v/%%'
+                 OR post_content LIKE '%%youtube-nocookie.com/%%'
+                 OR post_content LIKE '%%youtu.be/%%'
+             )
              ORDER BY post_modified_gmt DESC
              LIMIT %d OFFSET %d",
             ...$args
@@ -1141,21 +1271,23 @@ final class SitemapRouter
         }
         \update_postmeta_cache($intIds);
 
-        $urls = [];
+        $urls     = [];
+        $seenLocs = [];
         foreach ($intIds as $id) {
             if (\get_post_meta($id, '_cel_noindex', true) === '1') {
                 continue;
             }
 
             $post = \get_post($id);
-            if (! $post) {
+            if (! $post || ! empty($post->post_password)) {
                 continue;
             }
 
-            $permalink = \get_permalink($post);
-            if (! $permalink) {
+            $loc = $this->resolveSitemapPostUrl($post);
+            if ($loc === '' || isset($seenLocs[$loc])) {
                 continue;
             }
+            $seenLocs[$loc] = true;
 
             $videoIds = $this->extractYouTubeIds($post->post_content);
             if (empty($videoIds)) {
@@ -1187,7 +1319,7 @@ final class SitemapRouter
             }
 
             $urls[] = [
-                'loc'    => $permalink,
+                'loc'    => $loc,
                 'videos' => $videos,
             ];
         }
@@ -1207,14 +1339,44 @@ final class SitemapRouter
      */
     private function extractYouTubeIds(string $content): array
     {
+        $ids = [];
+
         if (\preg_match_all(
-            '/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i',
+            '~(?:(?:https?:)?//)?(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)/[^\s"\'<>]+~i',
             $content,
-            $matches
+            $urlMatches
         )) {
-            return \array_values(\array_unique($matches[1]));
+            foreach ($urlMatches[0] as $rawUrl) {
+                $url = \html_entity_decode($rawUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+                if (\preg_match('~youtu\.be/([a-zA-Z0-9_-]{11})~i', $url, $m)) {
+                    $ids[] = $m[1];
+                    continue;
+                }
+
+                if (\preg_match(
+                    '~youtube(?:-nocookie)?\.com/(?:embed|shorts|live|v)/([a-zA-Z0-9_-]{11})~i',
+                    $url,
+                    $m
+                )) {
+                    $ids[] = $m[1];
+                    continue;
+                }
+
+                if (\preg_match('~youtube(?:-nocookie)?\.com/watch\?~i', $url)) {
+                    $query = \wp_parse_url($url, PHP_URL_QUERY);
+                    if (\is_string($query) && $query !== '') {
+                        \parse_str($query, $params);
+                        $videoId = isset($params['v']) && \is_string($params['v']) ? $params['v'] : '';
+                        if (\preg_match('/^[a-zA-Z0-9_-]{11}$/', $videoId)) {
+                            $ids[] = $videoId;
+                        }
+                    }
+                }
+            }
         }
-        return [];
+
+        return \array_values(\array_unique($ids));
     }
 
     // ── Image data fetcher ─────────────────────────────────────────
@@ -1226,7 +1388,7 @@ final class SitemapRouter
     {
         global $wpdb;
 
-        $postTypes = $this->opts->sitemapPostTypes();
+        $postTypes = $this->allowedSitemapPostTypes();
         if (empty($postTypes)) {
             return [];
         }
@@ -1238,13 +1400,14 @@ final class SitemapRouter
 
         // Find published posts that have a _thumbnail_id meta (featured image)
         $ids = (array) $wpdb->get_col($wpdb->prepare(
-            "SELECT p.ID FROM {$wpdb->posts} p
+            "SELECT DISTINCT p.ID FROM {$wpdb->posts} p
              INNER JOIN {$wpdb->postmeta} pm ON p.ID = pm.post_id AND pm.meta_key = '_thumbnail_id'
              LEFT JOIN {$wpdb->postmeta} noidx
                ON p.ID = noidx.post_id
               AND noidx.meta_key = '_cel_noindex'
               AND noidx.meta_value = '1'
              WHERE p.post_type IN ({$placeholders}) AND p.post_status = 'publish'
+             AND p.post_password = ''
              AND pm.meta_value > 0
              AND noidx.post_id IS NULL
              ORDER BY p.post_modified_gmt DESC
@@ -1265,7 +1428,8 @@ final class SitemapRouter
 
         $thumbnailMap = $this->batchLoadThumbnails($intIds);
 
-        $urls = [];
+        $urls     = [];
+        $seenLocs = [];
         foreach ($intIds as $id) {
             if (\get_post_meta($id, '_cel_noindex', true) === '1') {
                 continue;
@@ -1276,17 +1440,18 @@ final class SitemapRouter
             }
 
             $post = \get_post($id);
-            if (! $post) {
+            if (! $post || ! empty($post->post_password)) {
                 continue;
             }
 
-            $permalink = \get_permalink($post);
-            if (! $permalink) {
+            $loc = $this->resolveSitemapPostUrl($post);
+            if ($loc === '' || isset($seenLocs[$loc])) {
                 continue;
             }
+            $seenLocs[$loc] = true;
 
             $urls[] = [
-                'loc'    => $permalink,
+                'loc'    => $loc,
                 'images' => [$thumbnailMap[$id]],
             ];
         }
@@ -1298,7 +1463,7 @@ final class SitemapRouter
     {
         global $wpdb;
 
-        $postTypes = $this->opts->sitemapPostTypes();
+        $postTypes = $this->allowedSitemapPostTypes();
         if (empty($postTypes)) {
             return 0;
         }
@@ -1313,6 +1478,7 @@ final class SitemapRouter
               AND noidx.meta_key = '_cel_noindex'
               AND noidx.meta_value = '1'
              WHERE p.post_type IN ({$placeholders}) AND p.post_status = 'publish'
+             AND p.post_password = ''
              AND pm.meta_value > 0
              AND noidx.post_id IS NULL",
             ...$postTypes
@@ -1326,7 +1492,7 @@ final class SitemapRouter
     {
         global $wpdb;
 
-        $postTypes = $this->opts->sitemapPostTypes();
+        $postTypes = $this->allowedSitemapPostTypes();
         if (empty($postTypes)) {
             return [];
         }
@@ -1344,6 +1510,7 @@ final class SitemapRouter
               AND noidx.meta_key = '_cel_noindex'
               AND noidx.meta_value = '1'
              WHERE p.post_type IN ({$placeholders}) AND p.post_status = 'publish'
+               AND p.post_password = ''
                AND noidx.post_id IS NULL
                AND p.post_modified_gmt >= %s
              ORDER BY p.post_modified_gmt DESC
@@ -1362,25 +1529,27 @@ final class SitemapRouter
         }
         \update_postmeta_cache($intIds);
 
-        $entries = [];
+        $entries  = [];
+        $seenLocs = [];
         foreach ($intIds as $id) {
             if (\get_post_meta($id, '_cel_noindex', true) === '1') {
                 continue;
             }
 
             $post = \get_post($id);
-            if (! $post) {
+            if (! $post || ! empty($post->post_password)) {
                 continue;
             }
 
-            $permalink = \get_permalink($post);
-            if (! $permalink) {
+            $loc = $this->resolveSitemapPostUrl($post);
+            if ($loc === '' || isset($seenLocs[$loc])) {
                 continue;
             }
+            $seenLocs[$loc] = true;
 
             $timestamp = \strtotime($post->post_modified_gmt ?? '');
             $entries[] = [
-                'loc'     => $permalink,
+                'loc'     => $loc,
                 'lastmod' => $this->formatLastmod($timestamp === false ? null : $timestamp),
                 'title'   => \get_the_title($post),
             ];
@@ -1400,7 +1569,7 @@ final class SitemapRouter
             return;
         }
 
-        if (! (bool) \apply_filters('cel_discovery_footer_links', true)) {
+        if (! (bool) \apply_filters('cel_discovery_footer_links', $this->opts->discoveryFooterLinks())) {
             return;
         }
 
@@ -1424,12 +1593,24 @@ final class SitemapRouter
 
     private function serveHtmlHub(): void
     {
+        $html = $this->getCachedOrGenerate('hub', fn() => $this->buildHtmlHub(), 'html');
+
         $this->cleanOutputBuffer();
         \status_header(200);
         \header('Content-Type: text/html; charset=UTF-8');
         \header('Cache-Control: public, max-age=900');
         \header('X-Robots-Tag: noindex, follow');
-        echo $this->buildHtmlHub();
+        \header('X-Content-Type-Options: nosniff');
+
+        $etag = '"' . \md5($html) . '"';
+        \header('ETag: ' . $etag);
+
+        if (isset($_SERVER['HTTP_IF_NONE_MATCH']) && \trim($_SERVER['HTTP_IF_NONE_MATCH']) === $etag) {
+            \status_header(304);
+            return;
+        }
+
+        echo $html;
     }
 
     private function buildHtmlHub(): string
@@ -1447,12 +1628,12 @@ final class SitemapRouter
         }
 
         $html = '<!DOCTYPE html>' . "\n";
-        $html .= '<html lang="' . $this->escXml($lang !== '' ? $lang : 'en') . '">' . "\n";
+        $html .= '<html lang="' . \esc_attr($lang !== '' ? $lang : 'en') . '">' . "\n";
         $html .= "<head>\n";
         $html .= '  <meta charset="UTF-8" />' . "\n";
         $html .= '  <meta name="viewport" content="width=device-width, initial-scale=1" />' . "\n";
         $html .= '  <meta name="robots" content="noindex,follow" />' . "\n";
-        $html .= '  <title>' . $this->escXml($title) . "</title>\n";
+        $html .= '  <title>' . \esc_html($title) . "</title>\n";
         $html .= "  <style>\n";
         $html .= "    body{font-family:Georgia,serif;line-height:1.6;margin:0;color:#1f2933;background:#f8fafc;}\n";
         $html .= "    main{max-width:960px;margin:0 auto;padding:2rem 1.25rem 3rem;}\n";
@@ -1464,14 +1645,18 @@ final class SitemapRouter
         $html .= "    p{margin:.5rem 0 0;}\n";
         $html .= "  </style>\n";
         $html .= "</head>\n<body>\n<main>\n";
-        $html .= '  <h1>' . $this->escXml($title) . "</h1>\n";
-        $html .= '  <p>' . $this->escXml(\__('This page helps crawlers reach your most important discovery paths without competing for indexation itself.', 'celestial-sitemap')) . "</p>\n";
+        $html .= '  <h1>' . \esc_html($title) . "</h1>\n";
+        $html .= '  <p>' . \esc_html(\__('This page helps crawlers reach your most important discovery paths without competing for indexation itself.', 'celestial-sitemap')) . "</p>\n";
         $html .= $this->buildHtmlHubSection(\__('XML Sitemaps', 'celestial-sitemap'), $xmlLinks);
 
         if ($recent !== []) {
             $recentLinks = [];
             foreach ($recent as $entry) {
-                $recentLinks[$entry['title'] !== '' ? $entry['title'] : $entry['loc']] = $entry['loc'];
+                $label = $entry['title'] !== '' ? $entry['title'] : $entry['loc'];
+                if (isset($recentLinks[$label])) {
+                    $label .= ' (' . $entry['loc'] . ')';
+                }
+                $recentLinks[$label] = $entry['loc'];
             }
             $html .= $this->buildHtmlHubSection(\__('Recently Updated Content', 'celestial-sitemap'), $recentLinks);
         }
@@ -1492,7 +1677,7 @@ final class SitemapRouter
     {
         $sections = [];
 
-        foreach ($this->opts->sitemapTaxonomies() as $taxonomy) {
+        foreach ($this->allowedSitemapTaxonomies() as $taxonomy) {
             $terms = \get_terms($this->taxonomyQueryArgs($taxonomy, self::HUB_TERM_LIMIT, 0));
             if (\is_wp_error($terms) || ! \is_array($terms) || $terms === []) {
                 continue;
@@ -1500,11 +1685,16 @@ final class SitemapRouter
 
             $links = [];
             foreach ($terms as $term) {
-                $link = \get_term_link($term);
-                if (\is_wp_error($link)) {
+                $link = $this->resolveSitemapTermUrl($term);
+                if ($link === '') {
                     continue;
                 }
-                $links[$term->name] = $link;
+                $label = (string) $term->name;
+                if (isset($links[$label])) {
+                    // Keep duplicate term names addressable instead of overwriting.
+                    $label .= ' (' . (int) ($term->term_id ?? 0) . ')';
+                }
+                $links[$label] = $link;
             }
 
             if ($links === []) {
@@ -1532,7 +1722,7 @@ final class SitemapRouter
         }
 
         $html = "  <section>\n";
-        $html .= '    <h2>' . $this->escXml($title) . "</h2>\n";
+        $html .= '    <h2>' . \esc_html($title) . "</h2>\n";
         $html .= "    <ul>\n";
 
         foreach ($links as $label => $url) {
@@ -1541,13 +1731,104 @@ final class SitemapRouter
                 continue;
             }
 
-            $html .= '      <li><a href="' . $escapedUrl . '">' . $this->escXml($label) . "</a></li>\n";
+            $html .= '      <li><a href="' . $escapedUrl . '">' . \esc_html($label) . "</a></li>\n";
         }
 
         $html .= "    </ul>\n";
         $html .= "  </section>\n";
 
         return $html;
+    }
+
+    private function resolveSitemapPostUrl(object $post): string
+    {
+        $postId    = (int) ($post->ID ?? 0);
+        $canonical = $postId > 0 ? (string) \get_post_meta($postId, '_cel_canonical', true) : '';
+
+        if ($canonical !== '') {
+            return $this->normalizeDiscoveryUrl($canonical);
+        }
+
+        $permalink = \get_permalink($post);
+        if (! $permalink) {
+            return '';
+        }
+
+        return $this->normalizeDiscoveryUrl((string) $permalink);
+    }
+
+    private function resolveSitemapTermUrl(object $term): string
+    {
+        $termId    = (int) ($term->term_id ?? 0);
+        $canonical = $termId > 0 ? (string) \get_term_meta($termId, '_cel_canonical', true) : '';
+
+        if ($canonical !== '') {
+            return $this->normalizeDiscoveryUrl($canonical);
+        }
+
+        $link = \get_term_link($term);
+        if (\is_wp_error($link)) {
+            return '';
+        }
+
+        return $this->normalizeDiscoveryUrl((string) $link);
+    }
+
+    private function normalizeDiscoveryUrl(string $url): string
+    {
+        $url = \trim($url);
+        if ($url === '') {
+            return '';
+        }
+
+        // Reject protocol-relative URLs (//host/path): they cannot be safely
+        // prefixed with home_url() without corrupting the host.
+        if (\str_starts_with($url, '//')) {
+            return '';
+        }
+
+        if (\str_starts_with($url, '/')) {
+            $url = (string) \home_url($url);
+        }
+
+        $url   = \explode('#', $url, 2)[0];
+        $parts = \wp_parse_url($url);
+        $home  = \wp_parse_url(\home_url('/'));
+
+        if (! \is_array($parts) || ! \is_array($home)) {
+            return '';
+        }
+
+        $scheme     = \strtolower((string) ($parts['scheme'] ?? ''));
+        $homeScheme = \strtolower((string) ($home['scheme'] ?? ''));
+        $host       = (string) ($parts['host'] ?? '');
+        $homeHost   = (string) ($home['host'] ?? '');
+
+        if ($scheme === '' || $host === '' || $homeHost === '') {
+            return '';
+        }
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            return '';
+        }
+        if ($homeScheme !== '' && $scheme !== $homeScheme) {
+            return '';
+        }
+        if (\strcasecmp($host, $homeHost) !== 0) {
+            return '';
+        }
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return '';
+        }
+
+        $port     = $parts['port'] ?? null;
+        $homePort = $home['port'] ?? null;
+        $effectivePort     = $port ?? ($scheme === 'https' ? 443 : 80);
+        $effectiveHomePort = $homePort ?? ($homeScheme === 'https' ? 443 : 80);
+        if ($effectivePort !== $effectiveHomePort) {
+            return '';
+        }
+
+        return $url;
     }
 
     private function countPostType(string $pt): int
@@ -1561,6 +1842,7 @@ final class SitemapRouter
               AND noidx.meta_key = '_cel_noindex'
               AND noidx.meta_value = '1'
              WHERE p.post_type = %s AND p.post_status = 'publish'
+               AND p.post_password = ''
                AND noidx.post_id IS NULL",
             $pt
         ));
@@ -1572,23 +1854,11 @@ final class SitemapRouter
         return \is_wp_error($result) || ! \is_array($result) ? 0 : \count($result);
     }
 
-    private function countRecentPosts(int $maxAgeHours): int
-    {
-        global $wpdb;
-        $cutoff = \gmdate('Y-m-d H:i:s', \time() - $maxAgeHours * 3600);
-        return (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT COUNT(*) FROM {$wpdb->posts}
-             WHERE post_type = 'post' AND post_status = 'publish'
-             AND post_date_gmt >= %s",
-            $cutoff
-        ));
-    }
-
     private function countVideoPosts(): int
     {
         global $wpdb;
 
-        $postTypes = $this->opts->sitemapPostTypes();
+        $postTypes = $this->allowedSitemapPostTypes();
         if (empty($postTypes)) {
             return 0;
         }
@@ -1602,10 +1872,96 @@ final class SitemapRouter
               AND noidx.meta_key = '_cel_noindex'
               AND noidx.meta_value = '1'
              WHERE post_type IN ({$placeholders}) AND post_status = 'publish'
+             AND post_password = ''
              AND noidx.post_id IS NULL
-             AND (post_content LIKE '%%youtube.com%%' OR post_content LIKE '%%youtu.be%%')",
+             AND (
+                 post_content LIKE '%%youtube.com/watch%%'
+                 OR post_content LIKE '%%youtube.com/embed/%%'
+                 OR post_content LIKE '%%youtube.com/shorts/%%'
+                 OR post_content LIKE '%%youtube.com/live/%%'
+                 OR post_content LIKE '%%youtube.com/v/%%'
+                 OR post_content LIKE '%%youtube-nocookie.com/%%'
+                 OR post_content LIKE '%%youtu.be/%%'
+             )",
             ...$postTypes
         ));
+    }
+
+    private function hasRecentPosts(int $maxAgeDays): bool
+    {
+        global $wpdb;
+
+        $postTypes = $this->allowedSitemapPostTypes();
+        if (empty($postTypes)) {
+            return false;
+        }
+
+        $placeholders = \implode(',', \array_fill(0, \count($postTypes), '%s'));
+        $cutoff       = \gmdate('Y-m-d H:i:s', \time() - ($maxAgeDays * DAY_IN_SECONDS));
+        $args         = $postTypes;
+        $args[]       = $cutoff;
+        $args[]       = 1;
+
+        $ids = (array) $wpdb->get_col($wpdb->prepare(
+            "SELECT p.ID FROM {$wpdb->posts} p
+             LEFT JOIN {$wpdb->postmeta} noidx
+               ON p.ID = noidx.post_id
+              AND noidx.meta_key = '_cel_noindex'
+              AND noidx.meta_value = '1'
+             WHERE p.post_type IN ({$placeholders}) AND p.post_status = 'publish'
+               AND p.post_password = ''
+               AND noidx.post_id IS NULL
+               AND p.post_modified_gmt >= %s
+             ORDER BY p.post_modified_gmt DESC
+             LIMIT %d",
+            ...$args
+        ));
+
+        return $ids !== [];
+    }
+
+    /**
+     * Format WordPress locale into a Google News sitemap language code.
+     * Google News expects ISO 639-1 except zh-cn / zh-tw for Chinese.
+     */
+    private function formatNewsLanguage(string $locale): string
+    {
+        $normalized = \strtolower(\str_replace('-', '_', \trim($locale)));
+        if ($normalized === 'zh_cn' || $normalized === 'zh_sg') {
+            return 'zh-cn';
+        }
+        if ($normalized === 'zh_tw' || $normalized === 'zh_hk' || $normalized === 'zh_mo') {
+            return 'zh-tw';
+        }
+
+        $lang = \substr($normalized, 0, 2);
+        return $lang !== '' ? $lang : 'en';
+    }
+
+    private function lastModifiedAcrossPostTypes(): string
+    {
+        global $wpdb;
+
+        $postTypes = $this->allowedSitemapPostTypes();
+        if (empty($postTypes)) {
+            return '';
+        }
+
+        $placeholders = \implode(',', \array_fill(0, \count($postTypes), '%s'));
+        $ts = $wpdb->get_var($wpdb->prepare(
+            "SELECT p.post_modified_gmt FROM {$wpdb->posts} p
+             LEFT JOIN {$wpdb->postmeta} noidx
+               ON p.ID = noidx.post_id
+              AND noidx.meta_key = '_cel_noindex'
+              AND noidx.meta_value = '1'
+             WHERE p.post_type IN ({$placeholders}) AND p.post_status = 'publish'
+               AND p.post_password = ''
+               AND noidx.post_id IS NULL
+             ORDER BY p.post_modified_gmt DESC LIMIT 1",
+            ...$postTypes
+        ));
+        $timestamp = $ts ? \strtotime((string) $ts) : false;
+        return $this->formatLastmod($timestamp === false ? null : $timestamp);
     }
 
     private function lastModifiedPostType(string $pt): string
@@ -1618,6 +1974,7 @@ final class SitemapRouter
               AND noidx.meta_key = '_cel_noindex'
               AND noidx.meta_value = '1'
              WHERE p.post_type = %s AND p.post_status = 'publish'
+               AND p.post_password = ''
                AND noidx.post_id IS NULL
              ORDER BY p.post_modified_gmt DESC LIMIT 1",
             $pt
@@ -1628,7 +1985,8 @@ final class SitemapRouter
 
     private function formatLastmod(?int $timestamp): string
     {
-        return \wp_date('c', $timestamp ?? \time());
+        // Unknown timestamps should be omitted rather than reported as "now".
+        return $timestamp === null ? '' : \wp_date('c', $timestamp);
     }
 
     /**
@@ -1667,20 +2025,87 @@ final class SitemapRouter
         if (! \in_array($post->post_status, ['publish', 'trash'], true)) {
             return;
         }
+        $this->invalidateOnce();
+    }
+
+    /**
+     * Invalidate when a post enters or leaves the published state, including
+     * scheduled posts published via wp_publish_post() where save_post may not
+     * fire with the final status.
+     */
+    public function invalidateOnTransition(string $newStatus, string $oldStatus, mixed $post): void
+    {
+        if (! \is_object($post) || ! isset($post->ID)) {
+            return;
+        }
+
+        $postId = (int) $post->ID;
+        if (\wp_is_post_revision($postId) || \wp_is_post_autosave($postId)) {
+            return;
+        }
+        if ($newStatus === $oldStatus) {
+            return;
+        }
+        if ($newStatus !== 'publish' && $oldStatus !== 'publish') {
+            return;
+        }
+
+        $this->invalidateOnce();
+    }
+
+    /**
+     * Invalidate when the SEO meta that affects sitemap output changes.
+     *
+     * Shared by term-meta and post-meta hooks (same 3-argument signature).
+     *
+     * @param mixed $metaId   Meta ID (or array of IDs on delete).
+     * @param mixed $objectId Object ID (unused; hook signature compatibility).
+     * @param mixed $metaKey  Meta key.
+     */
+    public function invalidateOnTermMeta(mixed $metaId, mixed $objectId, mixed $metaKey): void
+    {
+        $key = (string) $metaKey;
+        if ($key !== '_cel_noindex' && $key !== '_cel_canonical') {
+            return;
+        }
+
+        $this->invalidateOnce();
+    }
+
+    /**
+     * Coalesce repeated hook-triggered invalidations within the same PHP request.
+     */
+    public function invalidateOnce(): void
+    {
+        if ($this->invalidatedThisRequest) {
+            return;
+        }
+
+        $this->invalidatedThisRequest = true;
         $this->invalidateAll();
     }
 
     /**
      * Invalidate all sitemap caches and schedule background pre-generation.
      *
-     * 1. Increments version counter (invalidates transient cache keys).
-     * 2. Flushes file cache.
-     * 3. Schedules a debounced cron event for background pre-generation.
+     * 1. Increments version counter (invalidates object-cache transient keys).
+     * 2. Purges stale DB sitemap transients to prevent wp_options bloat.
+     * 3. Flushes file cache (.xml and .html).
+     * 4. Schedules a debounced cron event for background pre-generation.
      */
     public function invalidateAll(): void
     {
         $current = (int) \get_option(self::CACHE_VERSION_KEY, 1);
         \update_option(self::CACHE_VERSION_KEY, $current + 1, true);
+
+        global $wpdb;
+        if (\is_object($wpdb) && isset($wpdb->options)) {
+            $wpdb->query(
+                "DELETE FROM {$wpdb->options}
+                 WHERE option_name LIKE '\\_transient\\_cel\\_sm\\_v%'
+                    OR option_name LIKE '\\_transient\\_timeout\\_cel\\_sm\\_v%'"
+            );
+        }
 
         $this->flushFileCache();
 
@@ -1700,7 +2125,7 @@ final class SitemapRouter
         $this->getCachedOrGenerate('idx', fn() => $this->buildIndex());
 
         // Generate each post type sitemap
-        foreach ($this->opts->sitemapPostTypes() as $pt) {
+        foreach ($this->allowedSitemapPostTypes() as $pt) {
             $count = $this->countPostType($pt);
             if ($count === 0) {
                 continue;
@@ -1712,7 +2137,7 @@ final class SitemapRouter
         }
 
         // Generate each taxonomy sitemap
-        foreach ($this->opts->sitemapTaxonomies() as $tax) {
+        foreach ($this->allowedSitemapTaxonomies() as $tax) {
             $count = $this->countTaxonomy($tax);
             if ($count === 0) {
                 continue;
@@ -1726,8 +2151,13 @@ final class SitemapRouter
         // Generate the focused recent-updates sitemap when it has entries.
         $this->getCachedOrGenerate('recent', fn() => $this->buildRecentSitemap());
 
-        // Generate news sitemap (always, even when empty)
-        $this->getCachedOrGenerate('news', fn() => $this->buildNewsSitemap());
+        // Generate news sitemap only when explicitly enabled
+        if ($this->opts->sitemapNewsEnabled()) {
+            $this->getCachedOrGenerate('news', fn() => $this->buildNewsSitemap());
+        }
+
+        // Warm HTML sitemap hub cache
+        $this->getCachedOrGenerate('hub', fn() => $this->buildHtmlHub(), 'html');
 
         // Generate image sitemap
         $imageCount = $this->countImagePosts();
@@ -1753,6 +2183,7 @@ final class SitemapRouter
     private function serveXsl(): void
     {
         $this->cleanOutputBuffer();
+        \status_header(200);
         \header('Content-Type: text/xsl; charset=UTF-8');
         \header('Cache-Control: public, max-age=86400');
         \header('X-Robots-Tag: noindex');
@@ -1787,7 +2218,11 @@ final class SitemapRouter
 
         \status_header($status);
         \header('Content-Type: application/xml; charset=UTF-8');
-        \header('Cache-Control: public, max-age=3600');
+        if ($status === 200) {
+            \header('Cache-Control: public, max-age=3600');
+        } else {
+            \header('Cache-Control: no-cache, no-store, must-revalidate');
+        }
         \header('X-Robots-Tag: noindex');
         \header('X-Content-Type-Options: nosniff');
 
@@ -1812,10 +2247,17 @@ final class SitemapRouter
      */
     private function cleanOutputBuffer(): void
     {
-        if (! \headers_sent()) {
-            while (\ob_get_level() > 0) {
-                \ob_end_clean();
+        if (\headers_sent()) {
+            return;
+        }
+
+        // Guard against handlers that refuse/are unable to end a buffer.
+        $attempts = \ob_get_level();
+        while ($attempts > 0 && \ob_get_level() > 0) {
+            if (! @\ob_end_clean()) {
+                break;
             }
+            $attempts--;
         }
     }
 }

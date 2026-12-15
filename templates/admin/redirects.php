@@ -19,38 +19,40 @@ if (! defined('ABSPATH')) {
 
     <div class="cel-card">
         <h2><?php esc_html_e('Add Redirect', 'celestial-sitemap'); ?></h2>
-        <table class="form-table">
-            <tr>
-                <th><label for="cel-redir-source"><?php esc_html_e('Source URL (path)', 'celestial-sitemap'); ?></label></th>
-                <td><input type="text" id="cel-redir-source" class="regular-text" placeholder="/old-page/" /></td>
-            </tr>
-            <tr>
-                <th><label for="cel-redir-target"><?php esc_html_e('Target URL', 'celestial-sitemap'); ?></label></th>
-                <td><input type="url" id="cel-redir-target" class="regular-text" placeholder="https://example.com/new-page/" /></td>
-            </tr>
-            <tr>
-                <th><label for="cel-redir-match-type"><?php esc_html_e('Match Type', 'celestial-sitemap'); ?></label></th>
-                <td>
-                    <select id="cel-redir-match-type">
-                        <option value="exact"><?php esc_html_e('Exact', 'celestial-sitemap'); ?></option>
-                        <option value="prefix"><?php esc_html_e('Prefix', 'celestial-sitemap'); ?></option>
-                        <option value="regex"><?php esc_html_e('Regex', 'celestial-sitemap'); ?></option>
-                    </select>
-                </td>
-            </tr>
-            <tr>
-                <th><label for="cel-redir-code"><?php esc_html_e('Status Code', 'celestial-sitemap'); ?></label></th>
-                <td>
-                    <select id="cel-redir-code">
-                        <option value="301"><?php esc_html_e('301 — Permanent redirect', 'celestial-sitemap'); ?></option>
-                        <option value="302"><?php esc_html_e('302 — Temporary redirect', 'celestial-sitemap'); ?></option>
-                        <option value="307"><?php esc_html_e('307 — Temporary (method preserved)', 'celestial-sitemap'); ?></option>
-                        <option value="308"><?php esc_html_e('308 — Permanent (method preserved)', 'celestial-sitemap'); ?></option>
-                    </select>
-                </td>
-            </tr>
-        </table>
-        <p><button type="button" id="cel-add-redirect" class="button button-primary"><?php esc_html_e('Add Redirect', 'celestial-sitemap'); ?></button></p>
+        <form id="cel-add-redirect-form">
+            <table class="form-table">
+                <tr>
+                    <th><label for="cel-redir-source"><?php esc_html_e('Source URL (path)', 'celestial-sitemap'); ?></label></th>
+                    <td><input type="text" id="cel-redir-source" class="regular-text" value="<?php echo esc_attr((string) ($prefillSource ?? '')); ?>" placeholder="/old-page/" /></td>
+                </tr>
+                <tr>
+                    <th><label for="cel-redir-target"><?php esc_html_e('Target URL', 'celestial-sitemap'); ?></label></th>
+                    <td><input type="text" id="cel-redir-target" class="regular-text" placeholder="https://example.com/new-page/ or /new-page/" /></td>
+                </tr>
+                <tr>
+                    <th><label for="cel-redir-match-type"><?php esc_html_e('Match Type', 'celestial-sitemap'); ?></label></th>
+                    <td>
+                        <select id="cel-redir-match-type">
+                            <option value="exact"><?php esc_html_e('Exact', 'celestial-sitemap'); ?></option>
+                            <option value="prefix"><?php esc_html_e('Prefix', 'celestial-sitemap'); ?></option>
+                            <option value="regex"><?php esc_html_e('Regex', 'celestial-sitemap'); ?></option>
+                        </select>
+                    </td>
+                </tr>
+                <tr>
+                    <th><label for="cel-redir-code"><?php esc_html_e('Status Code', 'celestial-sitemap'); ?></label></th>
+                    <td>
+                        <select id="cel-redir-code">
+                            <option value="301"><?php esc_html_e('301 — Permanent redirect', 'celestial-sitemap'); ?></option>
+                            <option value="302"><?php esc_html_e('302 — Temporary redirect', 'celestial-sitemap'); ?></option>
+                            <option value="307"><?php esc_html_e('307 — Temporary (method preserved)', 'celestial-sitemap'); ?></option>
+                            <option value="308"><?php esc_html_e('308 — Permanent (method preserved)', 'celestial-sitemap'); ?></option>
+                        </select>
+                    </td>
+                </tr>
+            </table>
+            <p><button type="submit" id="cel-add-redirect" class="button button-primary"><?php esc_html_e('Add Redirect', 'celestial-sitemap'); ?></button></p>
+        </form>
     </div>
 
     <div class="cel-card">
@@ -75,7 +77,7 @@ if (! defined('ABSPATH')) {
                     <tr data-id="<?php echo esc_attr((string) $r->id); ?>">
                         <td><?php echo esc_html($r->source_url); ?></td>
                         <td><?php echo esc_html(ucfirst((string) ($r->match_type ?? 'exact'))); ?></td>
-                        <td><a href="<?php echo esc_url($r->target_url); ?>" target="_blank"><?php echo esc_html($r->target_url); ?></a></td>
+                        <td><a href="<?php echo esc_url($r->target_url); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html($r->target_url); ?></a></td>
                         <td><?php echo esc_html((string) $r->status_code); ?></td>
                         <td><?php echo esc_html(number_format_i18n((int) $r->hit_count)); ?></td>
                         <td><?php echo esc_html($r->updated_at); ?></td>

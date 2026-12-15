@@ -52,4 +52,34 @@ final class DeactivatorTest extends CelestialSitemap_TestCase
         $this->assertFalse(wp_next_scheduled('cel_pregenerate_sitemaps'));
         $this->assertFalse(is_dir($cacheDir));
     }
+
+    public function test_multisite_single_site_deactivation_preserves_other_sites_cache(): void
+    {
+        $GLOBALS['cel_test_multisite']       = true;
+        $GLOBALS['cel_test_site_ids']        = [1, 2];
+        $GLOBALS['cel_test_current_blog_id'] = 1;
+
+        $site1Dir = WP_CONTENT_DIR . '/cache/cel-sitemaps/1';
+        $site2Dir = WP_CONTENT_DIR . '/cache/cel-sitemaps/2';
+
+        wp_mkdir_p($site1Dir);
+        wp_mkdir_p($site2Dir);
+        file_put_contents($site1Dir . '/v1-idx.xml', '<xml />');
+        file_put_contents($site2Dir . '/v1-idx.xml', '<xml />');
+
+        // Single-site deactivation must only clean the current site (blog 1).
+        Deactivator::deactivate(false);
+
+        $this->assertFalse(is_dir($site1Dir));
+        $this->assertTrue(is_dir($site2Dir));
+        $this->assertTrue(is_file($site2Dir . '/v1-idx.xml'));
+
+        // Network-wide deactivation cleans every site in the network.
+        wp_mkdir_p($site1Dir);
+        file_put_contents($site1Dir . '/v1-idx.xml', '<xml />');
+        Deactivator::deactivate(true);
+
+        $this->assertFalse(is_dir($site1Dir));
+        $this->assertFalse(is_dir($site2Dir));
+    }
 }

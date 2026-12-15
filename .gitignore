@@ -1,0 +1,15 @@
+# Test & build caches
+.phpunit.result.cache
+/vendor/
+/node_modules/
+
+# Stray gettext output
+/messages.mo
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/

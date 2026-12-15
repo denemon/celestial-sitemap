@@ -222,7 +222,7 @@ final class RedirectManager
 
         $prefixRule = $wpdb->get_row($wpdb->prepare(
             "SELECT id, source_url, target_url, status_code FROM {$wpdb->prefix}cel_redirects
-             WHERE match_type = 'prefix' AND %s LIKE CONCAT(source_url, '%%')
+             WHERE match_type = 'prefix' AND LEFT(%s, CHAR_LENGTH(source_url)) = source_url
              ORDER BY CHAR_LENGTH(source_url) DESC, id ASC
              LIMIT 1",
             $path
@@ -263,7 +263,23 @@ final class RedirectManager
     {
         $source    = (string) ($rule['source'] ?? $rule['source_url'] ?? '');
         $remainder = substr($path, strlen($source));
-        $targetUrl = rtrim((string) $rule['target_url'], '/') . '/' . ltrim($remainder, '/');
+
+        // Keep any query string / fragment from the target intact by inserting
+        // the remaining request path before them.
+        $target   = (string) $rule['target_url'];
+        $fragment = '';
+        $query    = '';
+
+        if (str_contains($target, '#')) {
+            [$target, $fragment] = explode('#', $target, 2);
+            $fragment = '#' . $fragment;
+        }
+        if (str_contains($target, '?')) {
+            [$target, $query] = explode('?', $target, 2);
+            $query = '?' . $query;
+        }
+
+        $targetUrl = rtrim($target, '/') . '/' . ltrim($remainder, '/') . $query . $fragment;
 
         return [
             'id'          => (int) $rule['id'],
@@ -278,18 +294,26 @@ final class RedirectManager
      */
     private function buildRegexMatch(array $rule, string $path): ?array
     {
-        $pattern = (string) ($rule['pattern'] ?? $rule['source_url'] ?? '');
-        $pattern = '#' . str_replace('#', '\\#', $pattern) . '#';
+        $pattern = self::compileRegexPattern((string) ($rule['pattern'] ?? $rule['source_url'] ?? ''));
 
         if (! @preg_match($pattern, $path, $matches)) {
             return null;
         }
 
-        // Substitute backreferences ($1, $2, ...) in target URL.
-        $targetUrl = (string) $rule['target_url'];
-        for ($i = 1; $i < count($matches); $i++) {
-            $targetUrl = str_replace('$' . $i, $matches[$i], $targetUrl);
-        }
+        // Substitute backreferences ($0, $1, $2, ...) in a single pass so
+        // multi-digit references like $10 are not corrupted by replacing $1.
+        $targetUrl = preg_replace_callback(
+            '/\$(\d+)/',
+            static function (array $ref) use ($matches): string {
+                $index = (int) $ref[1];
+                if (! array_key_exists($index, $matches)) {
+                    return '';
+                }
+
+                return (string) $matches[$index];
+            },
+            (string) $rule['target_url']
+        ) ?? (string) $rule['target_url'];
 
         return [
             'id'          => (int) $rule['id'],
@@ -307,13 +331,42 @@ final class RedirectManager
     }
 
     /**
-     * Normalise a request URI: strip query strings, URL-decode, ensure trailing slash.
+     * Wrap a user-supplied PCRE pattern in `#` delimiters without corrupting
+     * already-escaped `\#` sequences.
+     */
+    private static function compileRegexPattern(string $pattern): string
+    {
+        $escaped = preg_replace('/(?<!\\\\)((?:\\\\\\\\)*)#/', '$1\\#', $pattern);
+        return '#' . ($escaped ?? $pattern) . '#';
+    }
+
+    /**
+     * Normalise a request URI: strip query strings, URL-decode, ensure leading and trailing slash.
      */
     private function normalise(string $uri): string
     {
-        $parsed = wp_parse_url($uri);
-        $path   = $parsed['path'] ?? '/';
+        return self::normalisePath($uri);
+    }
+
+    private static function normalisePath(string $uri): string
+    {
+        $trimmed = trim($uri);
+        if ($trimmed === '') {
+            return '/';
+        }
+
+        $parsed = wp_parse_url($trimmed);
+        $path   = is_array($parsed) && isset($parsed['path']) ? (string) $parsed['path'] : $trimmed;
         $path   = rawurldecode($path);
+
+        if ($path === '') {
+            return '/';
+        }
+
+        if (! str_starts_with($path, '/')) {
+            $path = '/' . $path;
+        }
+
         return rtrim($path, '/') . '/';
     }
 
@@ -354,14 +407,55 @@ final class RedirectManager
             $matchType = 'exact';
         }
 
-        // Normalise source for exact/prefix matches
+        if (! in_array($code, [301, 302, 307, 308], true)) {
+            throw new \InvalidArgumentException(
+                __('Invalid redirect status code.', 'celestial-sitemap')
+            );
+        }
+
+        // Normalise source for exact/prefix matches (including URL-decoding
+        // percent-encoded multibyte paths so they match normalise() at runtime).
         if ($matchType !== 'regex') {
-            $source = rtrim(wp_parse_url($source, PHP_URL_PATH) ?: $source, '/') . '/';
+            $source = self::normalisePath($source);
+            if ($source === '/' || $source === '') {
+                throw new \InvalidArgumentException(
+                    __('Source URL cannot be empty or the site root "/".', 'celestial-sitemap')
+                );
+            }
+        } else {
+            $source = trim($source);
+            if ($source === '') {
+                throw new \InvalidArgumentException(
+                    __('Invalid regex pattern.', 'celestial-sitemap')
+                );
+            }
+        }
+
+        // Validate target URL: only http(s) or root-relative paths are allowed.
+        $target = trim($target);
+        if ($target === '' || preg_match('/[\x00-\x1F\x7F]/', $target)) {
+            throw new \InvalidArgumentException(
+                __('Invalid target URL.', 'celestial-sitemap')
+            );
+        }
+        if (str_starts_with($target, '//')) {
+            throw new \InvalidArgumentException(
+                __('Invalid target URL.', 'celestial-sitemap')
+            );
+        }
+        if (! str_starts_with($target, '/')) {
+            $scheme = strtolower((string) wp_parse_url($target, PHP_URL_SCHEME));
+            $host   = (string) wp_parse_url($target, PHP_URL_HOST);
+            if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+                throw new \InvalidArgumentException(
+                    __('Invalid target URL.', 'celestial-sitemap')
+                );
+            }
         }
 
         // Validate regex pattern
         if ($matchType === 'regex') {
-            $testPattern = '#' . str_replace('#', '\\#', $source) . '#';
+            $testPattern = self::compileRegexPattern($source);
             if (@preg_match($testPattern, '') === false) {
                 throw new \InvalidArgumentException(
                     __('Invalid regex pattern.', 'celestial-sitemap')
@@ -415,24 +509,72 @@ final class RedirectManager
         $manager = new self();
 
         foreach (self::buildLoopCheckPaths($source, $matchType) as $path) {
-            $targetPath = $manager->previewRuleTargetPath($source, $target, $matchType, $path);
-            if ($targetPath === null || $targetPath === '') {
+            $targetUrl = $manager->previewRuleTargetUrl($source, $target, $matchType, $path);
+            if ($targetUrl === null || $targetUrl === '') {
                 continue;
             }
 
+            // External destinations leave this site and cannot loop back via local rules,
+            // even when their path happens to match the source path.
+            if ($manager->isExternalRedirectTarget($targetUrl)) {
+                continue;
+            }
+
+            $targetPath = $manager->normalise($targetUrl);
             if ($targetPath === $path) {
                 throw new \InvalidArgumentException(
                     __('Source and target resolve to the same URL.', 'celestial-sitemap')
                 );
             }
 
-            $loopTarget = $manager->findRedirect($targetPath);
-            if ($loopTarget !== null && $manager->normalise((string) $loopTarget['target_url']) === $path) {
-                throw new \InvalidArgumentException(
-                    __('This redirect would create a loop: the target already redirects back to the source.', 'celestial-sitemap')
-                );
+            // Follow the existing redirect chain (up to a safe hop limit) and
+            // reject if it returns to the new source path.
+            $seen        = [$path => true];
+            $currentPath = $targetPath;
+
+            for ($hop = 0; $hop < 10; $hop++) {
+                if (isset($seen[$currentPath])) {
+                    throw new \InvalidArgumentException(
+                        __('This redirect would create a loop: the target already redirects back to the source.', 'celestial-sitemap')
+                    );
+                }
+                $seen[$currentPath] = true;
+
+                $next = $manager->findRedirect($currentPath);
+                if ($next === null) {
+                    break;
+                }
+
+                $nextUrl = (string) $next['target_url'];
+                if ($manager->isExternalRedirectTarget($nextUrl)) {
+                    break;
+                }
+
+                $nextPath = $manager->normalise($nextUrl);
+                if (isset($seen[$nextPath])) {
+                    throw new \InvalidArgumentException(
+                        __('This redirect would create a loop: the target already redirects back to the source.', 'celestial-sitemap')
+                    );
+                }
+
+                $currentPath = $nextPath;
             }
         }
+    }
+
+    private function isExternalRedirectTarget(string $targetUrl): bool
+    {
+        $host = (string) wp_parse_url($targetUrl, PHP_URL_HOST);
+        if ($host === '') {
+            return false; // Root-relative target.
+        }
+
+        $homeHost = (string) wp_parse_url(home_url('/'), PHP_URL_HOST);
+        if ($homeHost === '') {
+            return false;
+        }
+
+        return strcasecmp($host, $homeHost) !== 0;
     }
 
     /**
@@ -480,14 +622,14 @@ final class RedirectManager
         return rtrim($sample, '/') . '/';
     }
 
-    private function previewRuleTargetPath(string $source, string $target, string $matchType, string $path): ?string
+    private function previewRuleTargetUrl(string $source, string $target, string $matchType, string $path): ?string
     {
         if ($matchType === 'exact') {
             if ($path !== $source) {
                 return null;
             }
 
-            return $this->normalise($target);
+            return $target;
         }
 
         if ($matchType === 'prefix') {
@@ -502,7 +644,7 @@ final class RedirectManager
                 'status_code' => 301,
             ], $path);
 
-            return $this->normalise($match['target_url']);
+            return $match['target_url'];
         }
 
         $match = $this->buildRegexMatch([
@@ -512,11 +654,7 @@ final class RedirectManager
             'status_code' => 301,
         ], $path);
 
-        if ($match === null) {
-            return null;
-        }
-
-        return $this->normalise($match['target_url']);
+        return $match === null ? null : $match['target_url'];
     }
 
     public static function delete(int $id): bool

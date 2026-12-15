@@ -42,9 +42,14 @@ final class RobotsManager
      */
     public function filterRobots(array $robots): array
     {
+        $siteDiscouraged = (string) get_option('blog_public', '1') === '0';
+
         if ($this->shouldNoindex()) {
             $robots['noindex'] = true;
             $robots['follow']  = true;
+            unset($robots['max-image-preview'], $robots['max-snippet'], $robots['max-video-preview']);
+        } elseif ($siteDiscouraged || ! empty($robots['noindex'])) {
+            // Avoid emitting contradictory preview directives alongside noindex.
             unset($robots['max-image-preview'], $robots['max-snippet'], $robots['max-video-preview']);
         }
 
@@ -89,9 +94,6 @@ final class RobotsManager
             return true;
         }
         if ((is_category() || is_tax()) && $this->opts->noindexArchives()) {
-            return true;
-        }
-        if (is_paged() && is_archive() && $this->opts->noindexArchives()) {
             return true;
         }
 

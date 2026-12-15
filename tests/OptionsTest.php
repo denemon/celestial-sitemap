@@ -95,4 +95,25 @@ final class OptionsTest extends CelestialSitemap_TestCase
         // 未知プロバイダは空文字で安全に返す。
         $this->assertSame('', $options->verificationCode('unknown'));
     }
+
+    public function test_new_sitemap_and_404_limit_options_return_defaults_and_persist(): void
+    {
+        $options = new Options();
+
+        $this->assertFalse($options->sitemapNewsEnabled());
+        $this->assertFalse($options->discoveryFooterLinks());
+        $this->assertSame(100, $options->notFoundRateLimit());
+        $this->assertSame(50000, $options->notFoundMaxRows());
+
+        $options->set('cel_sitemap_news_enabled', 1);
+        $options->set('cel_discovery_footer_links', 1);
+        $options->set('cel_404_rate_limit', 250);
+        $options->set('cel_404_max_rows', 10000);
+
+        $reloaded = new Options();
+        $this->assertTrue($reloaded->sitemapNewsEnabled());
+        $this->assertTrue($reloaded->discoveryFooterLinks());
+        $this->assertSame(250, $reloaded->notFoundRateLimit());
+        $this->assertSame(10000, $reloaded->notFoundMaxRows());
+    }
 }
